@@ -96,6 +96,7 @@ type managedFRPServer struct {
 	cmd        *exec.Cmd
 	configPath string
 	cancel     context.CancelFunc
+	done       chan struct{}
 }
 
 type App struct {
@@ -384,18 +385,20 @@ func (a *App) startProfileServer(profile Profile) error {
 		cancel()
 		return fmt.Errorf("start frps for profile %s: %w", profile.ID, err)
 	}
-	managed := &managedFRPServer{cmd: cmd, configPath: configPath, cancel: cancel}
+	managed := &managedFRPServer{cmd: cmd, configPath: configPath, cancel: cancel, done: make(chan struct{})}
 	a.serverMu.Lock()
 	if a.servers == nil { a.servers = map[string]*managedFRPServer{} }
 	if old := a.servers[profile.ID]; old != nil {
 		a.serverMu.Unlock()
 		cancel()
 		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
 		return fmt.Errorf("profile server %s is already managed", profile.ID)
 	}
 	a.servers[profile.ID] = managed
 	a.serverMu.Unlock()
 	go func() {
+		defer close(managed.done)
 		waitErr := cmd.Wait()
 		a.serverMu.Lock()
 		if a.servers[profile.ID] == managed { delete(a.servers, profile.ID) }
@@ -426,7 +429,14 @@ func (a *App) stopProfileServer(profileID string) {
 	managed := a.servers[profileID]
 	delete(a.servers, profileID)
 	a.serverMu.Unlock()
-	if managed != nil { managed.cancel() }
+	if managed != nil {
+		managed.cancel()
+		select {
+		case <-managed.done:
+		case <-time.After(5 * time.Second):
+			log.Printf("timed out waiting for frps profile %s to stop", profileID)
+		}
+	}
 	configPath := filepath.Join(filepath.Dir(a.cfg.StateFile), "profile-servers", profileID+".toml")
 	_ = os.Remove(configPath)
 }
