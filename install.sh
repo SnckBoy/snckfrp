@@ -7,7 +7,7 @@ CONFIG_DIR="/etc/snckfrp"
 DATA_DIR="/var/lib/snckfrp"
 SERVICE_USER="snckfrp"
 PANEL_PORT="${SNCKFRP_PANEL_PORT:-8080}"
-FRP_PORT="${SNCKFRP_FRP_PORT:-7000}"
+FRP_PORT="${SNCKFRP_FRP_PORT:-8670}"
 WORKDIR="$(mktemp -d)"
 cleanup() { rm -rf "$WORKDIR"; }
 trap cleanup EXIT
@@ -18,6 +18,54 @@ fail() { printf 'error: %s\n' "$*" >&2; exit 1; }
 [ -r /etc/os-release ] || fail "cannot identify this Linux distribution"
 . /etc/os-release
 case "${ID:-}" in ubuntu|debian) ;; *) fail "automatic installation supports Ubuntu and Debian" ;; esac
+
+# Interactive maintenance menu. Set SNCKFRP_MENU=0 for unattended installation/update.
+if [ "${SNCKFRP_MENU:-1}" != "0" ] && [ -r /dev/tty ]; then
+  printf '\nSnckFRP installer / maintenance\n'
+  printf '%s\n' '  1) Install / update (preserve existing settings)'
+  printf '%s\n' '  2) Show service status'
+  printf '%s\n' '  3) Follow service logs'
+  printf '%s\n' '  4) Restart services'
+  printf '%s\n' '  5) Uninstall (keep configuration and data)'
+  printf '%s\n' '  6) Uninstall and delete all SnckFRP data'
+  printf '%s\n' '  0) Exit'
+  read -r -p 'Select an option [1]: ' MENU_CHOICE </dev/tty
+  MENU_CHOICE="${MENU_CHOICE:-1}"
+  case "$MENU_CHOICE" in
+    1) ;;
+    2)
+      systemctl status snckfrp-panel.service snckfrp-frps.service --no-pager || true
+      exit 0
+      ;;
+    3)
+      journalctl -u snckfrp-panel.service -u snckfrp-frps.service -n 100 -f
+      exit 0
+      ;;
+    4)
+      systemctl restart snckfrp-frps.service snckfrp-panel.service
+      systemctl status snckfrp-panel.service snckfrp-frps.service --no-pager || true
+      exit 0
+      ;;
+    5|6)
+      read -r -p 'Type UNINSTALL to confirm: ' CONFIRM </dev/tty
+      [ "$CONFIRM" = "UNINSTALL" ] || fail "uninstall cancelled"
+      systemctl disable --now snckfrp-panel.service snckfrp-frps.service 2>/dev/null || true
+      rm -f /etc/systemd/system/snckfrp-panel.service /etc/systemd/system/snckfrp-frps.service
+      systemctl daemon-reload
+      rm -f "$PREFIX/frpc" "$PREFIX/frps" "$PREFIX/snckfrp-panel"
+      if [ "$MENU_CHOICE" = "6" ]; then
+        rm -rf "$CONFIG_DIR" "$DATA_DIR"
+        userdel "$SERVICE_USER" 2>/dev/null || true
+        printf 'SnckFRP and its configuration/data were removed.\n'
+      else
+        printf 'SnckFRP services and binaries removed; configuration/data kept in %s and %s.\n' "$CONFIG_DIR" "$DATA_DIR"
+      fi
+      exit 0
+      ;;
+    0) exit 0 ;;
+    *) fail "invalid menu option: $MENU_CHOICE" ;;
+  esac
+fi
 
 for value in "$PANEL_PORT" "$FRP_PORT"; do
   [[ "$value" =~ ^[0-9]+$ ]] && [ "$value" -ge 1 ] && [ "$value" -le 65535 ] || fail "ports must be between 1 and 65535"
@@ -67,6 +115,16 @@ if [ ! -f "$DATA_DIR/panel.json" ]; then
   if [ -z "$ADMIN_PASSWORD" ] || [ -z "$SERVER_ADDR" ]; then
     [ -r /dev/tty ] || fail "set SNCKFRP_ADMIN_PASSWORD and SNCKFRP_SERVER_ADDR for non-interactive installation"
     if [ -z "$SERVER_ADDR" ]; then read -r -p "Public IP or hostname for this VPS: " SERVER_ADDR </dev/tty; fi
+  if [ -z "${SNCKFRP_DEFAULT_CLIENT_NAME:-}" ] && [ -r /dev/tty ]; then
+    read -r -p "Create an initial Windows TCP profile for local/public port 2080? [Y/n]: " CREATE_WINDOWS_PROFILE </dev/tty
+    if [ -z "$CREATE_WINDOWS_PROFILE" ] || [[ "$CREATE_WINDOWS_PROFILE" =~ ^[Yy]$ ]]; then
+      export SNCKFRP_DEFAULT_CLIENT_NAME="Windows PC"
+      export SNCKFRP_DEFAULT_TUNNEL_NAME="windows-2080"
+      export SNCKFRP_DEFAULT_TUNNEL_TYPE="tcp"
+      export SNCKFRP_DEFAULT_LOCAL_PORT="2080"
+      export SNCKFRP_DEFAULT_REMOTE_PORT="2080"
+    fi
+  fi
     if [ -z "$ADMIN_PASSWORD" ]; then
       read -r -p "Administrator username [admin]: " entered_user </dev/tty
       [ -n "$entered_user" ] && ADMIN_USER="$entered_user"
