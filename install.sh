@@ -64,14 +64,11 @@ if [ "${SNCKFRP_MENU:-1}" != "0" ] && [ -r /dev/tty ]; then
       exit 0
       ;;
     7)
-      [ -f "$DATA_DIR/panel.json" ] && [ -f "$DATA_DIR/state.json" ] || fail "SnckFRP is not installed or its configuration is incomplete"
+      [ -f "$DATA_DIR/state.json" ] || fail "SnckFRP is not installed or its profile state is missing"
       command -v python3 >/dev/null || { apt-get update; DEBIAN_FRONTEND=noninteractive apt-get install -y python3; }
-      NEW_TOKEN="$(od -An -N32 -tx1 /dev/urandom | tr -d '[:space:]')"
-      export NEW_TOKEN
-      python3 - "$DATA_DIR/panel.json" "$DATA_DIR/state.json" <<'PY_ROTATE'
+      python3 - "$DATA_DIR/state.json" <<'PY_ROTATE'
 import json, os, secrets, stat, sys, tempfile
-panel_path, state_path = sys.argv[1:]
-token = os.environ["NEW_TOKEN"]
+state_path = sys.argv[1]
 def atomic_write(path, content):
     old = os.stat(path)
     fd, tmp = tempfile.mkstemp(prefix=".snckfrp-", dir=os.path.dirname(path))
@@ -86,10 +83,6 @@ def atomic_write(path, content):
     finally:
         if os.path.exists(tmp):
             os.unlink(tmp)
-with open(panel_path, encoding="utf-8") as stream:
-    panel = json.load(stream)
-panel["authToken"] = token
-atomic_write(panel_path, json.dumps(panel, indent=2) + chr(10))
 if os.path.exists(state_path):
     with open(state_path, encoding="utf-8") as stream:
         state = json.load(stream)
@@ -97,7 +90,6 @@ if os.path.exists(state_path):
         profile["authToken"] = secrets.token_hex(32)
     atomic_write(state_path, json.dumps(state, indent=2) + chr(10))
 PY_ROTATE
-      unset NEW_TOKEN
       systemctl restart snckfrp-panel.service
       printf 'Independent FRP tokens rotated for all profiles. Re-download each client config and restart every frpc client.\n'
       exit 0
@@ -176,11 +168,9 @@ if [ ! -f "$DATA_DIR/panel.json" ]; then
   [ -n "$SERVER_ADDR" ] || fail "SNCKFRP_SERVER_ADDR or a public IP/hostname is required"
   [[ "$SERVER_ADDR" != *[[:space:]/\\]* ]] || fail "server address must be a hostname or IP without a scheme or path"
   PANEL_URL="${SNCKFRP_PANEL_URL:-http://${SERVER_ADDR}:${PANEL_PORT}}"
-  AUTH_TOKEN="${SNCKFRP_AUTH_TOKEN:-$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')}"
-  [[ "$AUTH_TOKEN" =~ ^[A-Za-z0-9_-]{32,256}$ ]] || fail "SNCKFRP_AUTH_TOKEN must be 32-256 letters, numbers, underscores or hyphens"
   export SNCKFRP_CONFIG="$DATA_DIR/panel.json"
   export SNCKFRP_PANEL_PORT="$PANEL_PORT" SNCKFRP_FRP_PORT="$FRP_PORT"
-  export SNCKFRP_PANEL_URL_VALUE="$PANEL_URL" SNCKFRP_SERVER_ADDR_VALUE="$SERVER_ADDR" SNCKFRP_AUTH_TOKEN_VALUE="$AUTH_TOKEN"
+  export SNCKFRP_PANEL_URL_VALUE="$PANEL_URL" SNCKFRP_SERVER_ADDR_VALUE="$SERVER_ADDR"
   python3 - "$DATA_DIR/panel.json" <<'PY_CONFIG'
 import json, os, sys
 config = {
@@ -188,7 +178,6 @@ config = {
     "panelUrl": os.environ["SNCKFRP_PANEL_URL_VALUE"],
     "serverAddr": os.environ["SNCKFRP_SERVER_ADDR_VALUE"],
     "serverPort": int(os.environ["SNCKFRP_FRP_PORT"]),
-    "authToken": os.environ["SNCKFRP_AUTH_TOKEN_VALUE"],
     "stateFile": "/var/lib/snckfrp/state.json",
 }
 with open(sys.argv[1], "w", encoding="utf-8") as f:
