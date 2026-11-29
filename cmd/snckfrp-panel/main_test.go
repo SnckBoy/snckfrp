@@ -56,7 +56,7 @@ func TestNormalizeTunnelRejectsDuplicateDomain(t *testing.T) {
 	}
 }
 func TestRenderClientConfigUsesProfileTokenAndProfileScopedNames(t *testing.T) {
-	got, err := renderClientConfig(Config{ServerAddr: "frp.example.test", ServerPort: 7000, AuthToken: "legacy-shared-secret"}, Profile{ID: "abc123", ServerPort: 7001, AuthToken: "profile-secret", Tunnels: []Tunnel{{Name: "ssh", Type: "tcp", LocalIP: "127.0.0.1", LocalPort: 22, RemotePort: 2222, Enabled: true}}})
+	got, err := renderClientConfig(Config{ServerAddr: "frp.example.test", ServerPort: 7000}, Profile{ID: "abc123", ServerPort: 7001, AuthToken: "profile-secret", Tunnels: []Tunnel{{Name: "ssh", Type: "tcp", LocalIP: "127.0.0.1", LocalPort: 22, RemotePort: 2222, Enabled: true}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +68,7 @@ func TestRenderClientConfigUsesProfileTokenAndProfileScopedNames(t *testing.T) {
 	}
 }
 func TestRenderClientConfigOmitsDisabledTunnels(t *testing.T) {
-	got, err := renderClientConfig(Config{ServerAddr: "frp.example.test", ServerPort: 7000, AuthToken: "legacy"}, Profile{ID: "profile", ServerPort: 7000, AuthToken: "profile-secret", Tunnels: []Tunnel{{Name: "off", Type: "tcp", LocalIP: "127.0.0.1", LocalPort: 80, RemotePort: 20000, Enabled: false}}})
+	got, err := renderClientConfig(Config{ServerAddr: "frp.example.test", ServerPort: 7000}, Profile{ID: "profile", ServerPort: 7000, AuthToken: "profile-secret", Tunnels: []Tunnel{{Name: "off", Type: "tcp", LocalIP: "127.0.0.1", LocalPort: 80, RemotePort: 20000, Enabled: false}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +93,7 @@ func TestAPIRequiresCSRFForProfileCreation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	app := &App{cfg: Config{ServerAddr: "127.0.0.1", ServerPort: 7000, AuthToken: "secret", StateFile: t.TempDir() + "/state.json"}, state: State{Admin: Admin{Username: "admin", PasswordHash: hash}, Profiles: []Profile{}}, sessions: map[string]Session{}, loginAttempts: map[string][]time.Time{}}
+	app := &App{cfg: Config{ServerAddr: "127.0.0.1", ServerPort: 7000, StateFile: t.TempDir() + "/state.json"}, state: State{Admin: Admin{Username: "admin", PasswordHash: hash}, Profiles: []Profile{}}, sessions: map[string]Session{}, loginAttempts: map[string][]time.Time{}}
 	h := app.routes()
 	login := httptest.NewRequest(http.MethodPost, "/api/login", strings.NewReader(`{"username":"admin","password":"a-long-test-password"}`))
 	login.RemoteAddr = "127.0.0.1:12345"
@@ -146,7 +146,7 @@ func TestDefaultProfileFromEnvCreatesWindowsTCP2080Config(t *testing.T) {
 	}
 	profile.ServerPort = 8670
 	profile.AuthToken = "profile-test-token"
-	config, err := renderClientConfig(Config{ServerAddr: "108.165.233.169", ServerPort: 8670, AuthToken: "legacy-shared-token"}, *profile)
+	config, err := renderClientConfig(Config{ServerAddr: "108.165.233.169", ServerPort: 8670}, *profile)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,7 +178,7 @@ func TestRenderClientConfigUsesProfileSpecificAuthAndControlPort(t *testing.T) {
 		ID: "friend", ServerPort: 8671, AuthToken: "profile-secret",
 		Tunnels: []Tunnel{{Name: "friend-tcp", Type: "tcp", LocalIP: "127.0.0.1", LocalPort: 2080, RemotePort: 2080, Enabled: true}},
 	}
-	got, err := renderClientConfig(Config{ServerAddr: "3.26.202.55", ServerPort: 8670, AuthToken: "legacy-shared-secret"}, profile)
+	got, err := renderClientConfig(Config{ServerAddr: "3.26.202.55", ServerPort: 8670}, profile)
 	if err != nil {
 		t.Fatal(err)
 	}
