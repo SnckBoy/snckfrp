@@ -389,7 +389,23 @@ func (a *App) startProfileServer(profile Profile) error {
 		a.serverMu.Lock()
 		if a.servers[profile.ID] == managed { delete(a.servers, profile.ID) }
 		a.serverMu.Unlock()
-		if waitErr != nil { log.Printf("frps for profile %s exited: %v", profile.ID, waitErr) }
+		if waitErr != nil && ctx.Err() == nil {
+			log.Printf("frps for profile %s exited unexpectedly: %v; scheduling restart", profile.ID, waitErr)
+			time.AfterFunc(3*time.Second, func() {
+				a.mu.Lock()
+				var current Profile
+				found := false
+				for _, item := range a.state.Profiles {
+					if item.ID == profile.ID { current, found = item, true; break }
+				}
+				a.mu.Unlock()
+				if found {
+					if err := a.startProfileServer(current); err != nil {
+						log.Printf("frps restart for profile %s failed: %v", profile.ID, err)
+					}
+				}
+			})
+		}
 	}()
 	return nil
 }
