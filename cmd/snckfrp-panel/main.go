@@ -306,9 +306,9 @@ func renderProfileServerConfig(p Profile, dashboardPort int) (string, error) {
 		return "", errors.New("profile server settings are incomplete")
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "bindAddr = \"0.0.0.0\"\\nbindPort = %d\\nvhostHTTPPort = %d\\nvhostHTTPSPort = %d\\n", p.ServerPort, p.HTTPPort, p.HTTPSPort)
-	fmt.Fprintf(&b, "webServer.addr = \"127.0.0.1\"\\nwebServer.port = %d\\nwebServer.user = %q\\nwebServer.password = %q\\n", dashboardPort, p.DashboardUser, p.DashboardPassword)
-	fmt.Fprintf(&b, "auth.method = \"token\"\\nauth.token = %q\\n", p.AuthToken)
+	fmt.Fprintf(&b, "bindAddr = \"0.0.0.0\"\nbindPort = %d\nvhostHTTPPort = %d\nvhostHTTPSPort = %d\n", p.ServerPort, p.HTTPPort, p.HTTPSPort)
+	fmt.Fprintf(&b, "webServer.addr = \"127.0.0.1\"\nwebServer.port = %d\nwebServer.user = %q\nwebServer.password = %q\n", dashboardPort, p.DashboardUser, p.DashboardPassword)
+	fmt.Fprintf(&b, "auth.method = \"token\"\nauth.token = %q\n", p.AuthToken)
 	ports := map[int]bool{}
 	for _, tunnel := range p.Tunnels {
 		if tunnel.Enabled && (tunnel.Type == "tcp" || tunnel.Type == "udp") && tunnel.RemotePort > 0 {
@@ -316,9 +316,9 @@ func renderProfileServerConfig(p Profile, dashboardPort int) (string, error) {
 		}
 	}
 	if len(ports) > 0 {
-		b.WriteString("allowPorts = [\\n")
-		for port := range ports { fmt.Fprintf(&b, "  { single = %d },\\n", port) }
-		b.WriteString("]\\n")
+		b.WriteString("allowPorts = [\n")
+		for port := range ports { fmt.Fprintf(&b, "  { single = %d },\n", port) }
+		b.WriteString("]\n")
 	}
 	return b.String(), nil
 }
@@ -614,7 +614,7 @@ func (a *App) handleSettings(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &in) {
 		return
 	}
-	if len(in.ServerAddr) > 253 || strings.ContainsAny(in.ServerAddr, " /\\\n\r") {
+	if len(in.ServerAddr) > 253 || strings.ContainsAny(in.ServerAddr, " /\\n\r") {
 		http.Error(w, "invalid server address", 422)
 		return
 	}
@@ -922,7 +922,7 @@ func normalizeTunnel(t Tunnel, existing []Tunnel) (Tunnel, error) {
 		}
 	} else {
 		t.Domain = strings.TrimSpace(t.Domain)
-		if t.Domain == "" || len(t.Domain) > 253 || strings.ContainsAny(t.Domain, " /\\\n\r") {
+		if t.Domain == "" || len(t.Domain) > 253 || strings.ContainsAny(t.Domain, " /\\n\r") {
 			return t, errors.New("HTTP and HTTPS tunnels require a valid domain")
 		}
 		for _, e := range existing {
