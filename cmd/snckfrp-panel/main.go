@@ -328,8 +328,14 @@ func nextAvailablePort(start int, used map[int]bool) (int, error) {
 
 func renderProfileServerConfig(p Profile, dashboardPort int) (string, error) {
 	if p.ServerPort < 1 || p.ServerPort > 65535 || p.AuthToken == "" ||
-		dashboardPort < 1 || dashboardPort > 65535 || p.DashboardUser == "" || p.DashboardPassword == "" {
+		dashboardPort < 1 || dashboardPort > 65535 || p.DashboardUser == "" || p.DashboardPassword == "" ||
+		p.HTTPPort < 1 || p.HTTPPort > 65535 || p.HTTPSPort < 1 || p.HTTPSPort > 65535 {
 		return "", errors.New("profile server settings are incomplete")
+	}
+	listeners := map[int]bool{}
+	for _, port := range []int{p.ServerPort, dashboardPort, p.HTTPPort, p.HTTPSPort} {
+		if listeners[port] { return "", errors.New("profile listener ports must be unique") }
+		listeners[port] = true
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "bindAddr = \"0.0.0.0\"\nbindPort = %d\nvhostHTTPPort = %d\nvhostHTTPSPort = %d\n", p.ServerPort, p.HTTPPort, p.HTTPSPort)
@@ -369,13 +375,18 @@ func (a *App) startAllProfileServers() error {
 }
 
 func (a *App) startProfileServer(profile Profile) error {
+	if !safeName.MatchString(profile.ID) {
+		return errors.New("invalid profile ID for server configuration")
+	}
 	config, err := renderProfileServerConfig(profile, profile.DashboardPort)
 	if err != nil { return err }
 	baseDir := filepath.Dir(a.cfg.StateFile)
 	configDir := filepath.Join(baseDir, "profile-servers")
 	if err := os.MkdirAll(configDir, 0700); err != nil { return err }
+	if err := os.Chmod(configDir, 0700); err != nil { return err }
 	configPath := filepath.Join(configDir, profile.ID+".toml")
 	if err := os.WriteFile(configPath, []byte(config), 0600); err != nil { return err }
+	if err := os.Chmod(configPath, 0600); err != nil { return err }
 	binary := strings.TrimSpace(os.Getenv("SNCKFRP_FRPS_BIN"))
 	if binary == "" { binary = "/usr/local/bin/frps" }
 	ctx, cancel := context.WithCancel(context.Background())
