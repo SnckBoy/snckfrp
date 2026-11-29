@@ -66,10 +66,10 @@ if [ "${SNCKFRP_MENU:-1}" != "0" ] && [ -r /dev/tty ]; then
     7)
       [ -f "$DATA_DIR/panel.json" ] && [ -f "$CONFIG_DIR/frps.toml" ] || fail "SnckFRP is not installed or its configuration is incomplete"
       command -v python3 >/dev/null || { apt-get update; DEBIAN_FRONTEND=noninteractive apt-get install -y python3; }
-      NEW_TOKEN="$(od -An -N32 -tx1 /dev/urandom | tr -d ' \\n')"
+      NEW_TOKEN="$(od -An -N32 -tx1 /dev/urandom | tr -d '[:space:]')"
       export NEW_TOKEN
       python3 - "$DATA_DIR/panel.json" "$CONFIG_DIR/frps.toml" <<'PY_ROTATE'
-import json, os, re, stat, sys, tempfile
+import json, os, stat, sys, tempfile
 panel_path, frps_path = sys.argv[1:]
 token = os.environ["NEW_TOKEN"]
 def atomic_write(path, content):
@@ -89,10 +89,24 @@ def atomic_write(path, content):
 with open(panel_path, encoding="utf-8") as stream:
     panel = json.load(stream)
 panel["authToken"] = token
-atomic_write(panel_path, json.dumps(panel, indent=2) + "\\n")
+atomic_write(panel_path, json.dumps(panel, indent=2) + chr(10))
 with open(frps_path, encoding="utf-8") as stream:
-    frps = stream.read()
-updated, count = re.subn(r'(?m)^token\\s*=\\s*".*"    *) fail "invalid menu option: $MENU_CHOICE" ;;
+    frps_lines = stream.read().splitlines()
+found = False
+for index, line in enumerate(frps_lines):
+    if line.startswith("token = "):
+        frps_lines[index] = 'token = "' + token + '"'
+        found = True
+if not found:
+    raise SystemExit("could not locate the FRP token setting")
+atomic_write(frps_path, chr(10).join(frps_lines) + chr(10))
+PY_ROTATE
+      unset NEW_TOKEN
+      systemctl restart snckfrp-frps.service snckfrp-panel.service
+      printf 'FRP authentication token rotated. Re-download every client config and restart each frpc client.\n'
+      exit 0
+      ;;
+    *) fail "invalid menu option: $MENU_CHOICE" ;;
   esac
 fi
 
