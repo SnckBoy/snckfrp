@@ -166,3 +166,52 @@ func TestDefaultProfileFromEnvRejectsInvalidPort(t *testing.T) {
 		t.Fatal("expected invalid local port to be rejected")
 	}
 }
+
+
+func TestRenderClientConfigUsesProfileSpecificAuthAndControlPort(t *testing.T) {
+	profile := Profile{
+		ID: "friend", ServerPort: 8671, AuthToken: "profile-secret",
+		Tunnels: []Tunnel{{Name: "friend-tcp", Type: "tcp", LocalIP: "127.0.0.1", LocalPort: 2080, RemotePort: 2080, Enabled: true}},
+	}
+	got, err := renderClientConfig(Config{ServerAddr: "3.26.202.55", ServerPort: 8670, AuthToken: "legacy-shared-secret"}, profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`serverAddr = "3.26.202.55"`,
+		"serverPort = 8671",
+		`auth.method = "token"`,
+		`auth.token = "profile-secret"`,
+		`name = "friend-friend-tcp"`,
+		"remotePort = 2080",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("profile config missing %q: %s", want, got)
+		}
+	}
+	if strings.Contains(got, "legacy-shared-secret") {
+		t.Fatal("client config leaked the legacy shared server token")
+	}
+}
+
+func TestProfileServerConfigUsesOnlyItsOwnToken(t *testing.T) {
+	profile := Profile{ID: "friend", ServerPort: 8671, AuthToken: "profile-secret"}
+	got, err := renderProfileServerConfig(profile, 7671)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"bindPort = 8671",
+		`auth.method = "token"`,
+		`auth.token = "profile-secret"`,
+		"webServer.addr = \"127.0.0.1\"",
+		"webServer.port = 7671",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("profile server config missing %q: %s", want, got)
+		}
+	}
+	if strings.Contains(got, "legacy-shared-secret") {
+		t.Fatal("profile server config used a shared token")
+	}
+}
