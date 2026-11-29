@@ -52,7 +52,6 @@ type Config struct {
 	PanelURL   string `json:"panelUrl"`
 	ServerAddr string `json:"serverAddr"`
 	ServerPort int    `json:"serverPort"`
-	AuthToken  string `json:"authToken"`
 	StateFile  string `json:"stateFile"`
 }
 type Admin struct {
@@ -196,8 +195,8 @@ func loadConfig(path string) (Config, error) {
 	if c.ServerPort < 1 || c.ServerPort > 65535 {
 		return c, errors.New("serverPort must be between 1 and 65535")
 	}
-	if c.AuthToken == "" || c.StateFile == "" {
-		return c, errors.New("authToken and stateFile are required")
+	if c.StateFile == "" {
+		return c, errors.New("stateFile is required")
 	}
 	return c, nil
 }
