@@ -53,19 +53,20 @@ func TestNormalizeTunnelRejectsDuplicateDomain(t *testing.T) {
 		t.Fatalf("expected duplicate-domain error, got %v", err)
 	}
 }
-func TestRenderClientConfigUsesSharedServerTokenAndProfileScopedNames(t *testing.T) {
-	got, err := renderClientConfig(Config{ServerAddr: "frp.example.test", ServerPort: 7000, AuthToken: "shared-secret"}, Profile{ID: "abc123", Tunnels: []Tunnel{{Name: "ssh", Type: "tcp", LocalIP: "127.0.0.1", LocalPort: 22, RemotePort: 2222, Enabled: true}}})
+func TestRenderClientConfigUsesProfileTokenAndProfileScopedNames(t *testing.T) {
+	got, err := renderClientConfig(Config{ServerAddr: "frp.example.test", ServerPort: 7000, AuthToken: "legacy-shared-secret"}, Profile{ID: "abc123", ServerPort: 7001, AuthToken: "profile-secret", Tunnels: []Tunnel{{Name: "ssh", Type: "tcp", LocalIP: "127.0.0.1", LocalPort: 22, RemotePort: 2222, Enabled: true}}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`serverAddr = "frp.example.test"`, `serverPort = 7000`, `method = "token"`, `token = "shared-secret"`, `name = "abc123-ssh"`, `remotePort = 2222`} {
+	for _, want := range []string{`serverAddr = "frp.example.test"`, `serverPort = 7001`, `auth.method = "token"`, `auth.token = "profile-secret"`, `name = "abc123-ssh"`, `remotePort = 2222`} {
+	if strings.Contains(got, "legacy-shared-secret") { t.Fatal("client config leaked the shared server token") }
 		if !strings.Contains(got, want) {
 			t.Errorf("config missing %q", want)
 		}
 	}
 }
 func TestRenderClientConfigOmitsDisabledTunnels(t *testing.T) {
-	got, err := renderClientConfig(Config{ServerAddr: "frp.example.test", ServerPort: 7000, AuthToken: "secret"}, Profile{ID: "profile", Tunnels: []Tunnel{{Name: "off", Type: "tcp", LocalIP: "127.0.0.1", LocalPort: 80, RemotePort: 20000, Enabled: false}}})
+	got, err := renderClientConfig(Config{ServerAddr: "frp.example.test", ServerPort: 7000, AuthToken: "legacy"}, Profile{ID: "profile", ServerPort: 7000, AuthToken: "profile-secret", Tunnels: []Tunnel{{Name: "off", Type: "tcp", LocalIP: "127.0.0.1", LocalPort: 80, RemotePort: 20000, Enabled: false}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +142,9 @@ func TestDefaultProfileFromEnvCreatesWindowsTCP2080Config(t *testing.T) {
 	if tunnel.Type != "tcp" || tunnel.LocalIP != "127.0.0.1" || tunnel.LocalPort != 2080 || tunnel.RemotePort != 2080 || !tunnel.Enabled {
 		t.Fatalf("unexpected default tunnel: %#v", tunnel)
 	}
-	config, err := renderClientConfig(Config{ServerAddr: "108.165.233.169", ServerPort: 8670, AuthToken: "rotated-test-token"}, *profile)
+	profile.ServerPort = 8670
+	profile.AuthToken = "profile-test-token"
+	config, err := renderClientConfig(Config{ServerAddr: "108.165.233.169", ServerPort: 8670, AuthToken: "legacy-shared-token"}, *profile)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,7 +154,7 @@ func TestDefaultProfileFromEnvCreatesWindowsTCP2080Config(t *testing.T) {
 		`name = "` + profile.ID + `-windows-2080"`,
 		"localPort = 2080",
 		"remotePort = 2080",
-		`token = "rotated-test-token"`,
+		`auth.token = "profile-test-token"`,
 	} {
 		if !strings.Contains(config, want) {
 			t.Errorf("generated config missing %q", want)
