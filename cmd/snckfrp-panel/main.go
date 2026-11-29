@@ -419,6 +419,8 @@ func (a *App) stopProfileServer(profileID string) {
 	delete(a.servers, profileID)
 	a.serverMu.Unlock()
 	if managed != nil { managed.cancel() }
+	configPath := filepath.Join(filepath.Dir(a.cfg.StateFile), "profile-servers", profileID+".toml")
+	_ = os.Remove(configPath)
 }
 
 func (a *App) restartProfileServer(profile Profile) error {
@@ -801,12 +803,12 @@ func (a *App) handleProfileResource(w http.ResponseWriter, r *http.Request) {
 			}
 			writeJSON(w, 200, p)
 		case "DELETE":
-			a.stopProfileServer(id)
 			a.state.Profiles = append(a.state.Profiles[:idx], a.state.Profiles[idx+1:]...)
 			if err := a.saveState(); err != nil {
 				http.Error(w, "save failed", 500)
 				return
 			}
+			a.stopProfileServer(id)
 			writeJSON(w, 200, map[string]bool{"ok": true})
 		default:
 			methodNotAllowed(w)
