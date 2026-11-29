@@ -216,20 +216,20 @@ func (a *App) loadState() error {
 	}
 	changed := false
 	for i := range a.state.Profiles {
+		before := a.state.Profiles[i]
 		if err := a.assignProfileRuntime(&a.state.Profiles[i], a.state.Profiles[:i]); err != nil {
 			return fmt.Errorf("initialize profile %s: %w", a.state.Profiles[i].ID, err)
 		}
 		if a.state.Profiles[i].Tunnels == nil {
 			a.state.Profiles[i].Tunnels = []Tunnel{}
+		}
+		if before.Key != a.state.Profiles[i].Key || before.AuthToken != a.state.Profiles[i].AuthToken ||
+			before.ServerPort != a.state.Profiles[i].ServerPort || before.DashboardPort != a.state.Profiles[i].DashboardPort ||
+			before.HTTPPort != a.state.Profiles[i].HTTPPort || before.HTTPSPort != a.state.Profiles[i].HTTPSPort ||
+			before.DashboardUser != a.state.Profiles[i].DashboardUser || before.DashboardPassword != a.state.Profiles[i].DashboardPassword ||
+			before.Tunnels == nil {
 			changed = true
 		}
-	}
-	// Persist generated per-profile credentials and listener ports during migration.
-	for _, p := range a.state.Profiles {
-		if p.AuthToken != "" && p.ServerPort > 0 && p.DashboardPort > 0 && p.HTTPPort > 0 && p.HTTPSPort > 0 && p.DashboardUser != "" && p.DashboardPassword != "" && p.Key != "" {
-			continue
-		}
-		changed = true
 	}
 	if changed {
 		return a.saveState()
@@ -254,6 +254,159 @@ func (a *App) saveState() error {
 	}
 	return os.Chmod(a.cfg.StateFile, 0600)
 }
+func (a *App) assignProfileRuntime(p *Profile, existing []Profile) error {
+	if p.Key == "" {
+		value, err := randomHex(24)
+		if err != nil { return err }
+		p.Key = value
+	}
+	if p.AuthToken == "" {
+		value, err := randomHex(32)
+		if err != nil { return err }
+		p.AuthToken = value
+	}
+	used := func(field func(Profile) int) map[int]bool {
+		out := map[int]bool{}
+		for _, item := range existing {
+			if value := field(item); value > 0 { out[value] = true }
+		}
+		return out
+	}
+	allocate := func(current *int, start int, usedPorts map[int]bool, label string) error {
+		if *current > 0 { return nil }
+		value, err := nextAvailablePort(start, usedPorts)
+		if err != nil { return fmt.Errorf("allocate %s: %w", label, err) }
+		*current = value
+		return nil
+	}
+	if err := allocate(&p.ServerPort, a.cfg.ServerPort, used(func(v Profile) int { return v.ServerPort }), "FRP control port"); err != nil { return err }
+	if err := allocate(&p.DashboardPort, 7500, used(func(v Profile) int { return v.DashboardPort }), "FRP dashboard port"); err != nil { return err }
+	if err := allocate(&p.HTTPPort, 8081, used(func(v Profile) int { return v.HTTPPort }), "HTTP vhost port"); err != nil { return err }
+	if err := allocate(&p.HTTPSPort, 8443, used(func(v Profile) int { return v.HTTPSPort }), "HTTPS vhost port"); err != nil { return err }
+	if p.DashboardUser == "" { p.DashboardUser = "snck-" + p.ID }
+	if p.DashboardPassword == "" {
+		value, err := randomHex(24)
+		if err != nil { return err }
+		p.DashboardPassword = value
+	}
+	return nil
+}
+
+func nextAvailablePort(start int, used map[int]bool) (int, error) {
+	if start < 1 || start > 65535 { return 0, errors.New("starting port must be between 1 and 65535") }
+	for port := start; port <= 65535; port++ {
+		if !used[port] { return port, nil }
+	}
+	return 0, errors.New("no available TCP port remains")
+}
+
+func renderProfileServerConfig(p Profile, dashboardPort int) (string, error) {
+	if p.ServerPort < 1 || p.ServerPort > 65535 || p.AuthToken == "" ||
+		dashboardPort < 1 || dashboardPort > 65535 || p.DashboardUser == "" || p.DashboardPassword == "" {
+		return "", errors.New("profile server settings are incomplete")
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "bindAddr = \"0.0.0.0\"\\nbindPort = %d\\nvhostHTTPPort = %d\\nvhostHTTPSPort = %d\\n", p.ServerPort, p.HTTPPort, p.HTTPSPort)
+	fmt.Fprintf(&b, "webServer.addr = \"127.0.0.1\"\\nwebServer.port = %d\\nwebServer.user = %q\\nwebServer.password = %q\\n", dashboardPort, p.DashboardUser, p.DashboardPassword)
+	fmt.Fprintf(&b, "auth.method = \"token\"\\nauth.token = %q\\n", p.AuthToken)
+	ports := map[int]bool{}
+	for _, tunnel := range p.Tunnels {
+		if tunnel.Enabled && (tunnel.Type == "tcp" || tunnel.Type == "udp") && tunnel.RemotePort > 0 {
+			ports[tunnel.RemotePort] = true
+		}
+	}
+	if len(ports) > 0 {
+		b.WriteString("allowPorts = [\\n")
+		for port := range ports { fmt.Fprintf(&b, "  { single = %d },\\n", port) }
+		b.WriteString("]\\n")
+	}
+	return b.String(), nil
+}
+
+func (a *App) startAllProfileServers() error {
+	a.mu.Lock()
+	profiles := append([]Profile(nil), a.state.Profiles...)
+	a.mu.Unlock()
+	var failures []string
+	for _, profile := range profiles {
+		if err := a.startProfileServer(profile); err != nil {
+			failures = append(failures, profile.ID+": "+err.Error())
+		}
+	}
+	if len(failures) > 0 { return errors.New(strings.Join(failures, "; ")) }
+	return nil
+}
+
+func (a *App) startProfileServer(profile Profile) error {
+	config, err := renderProfileServerConfig(profile, profile.DashboardPort)
+	if err != nil { return err }
+	baseDir := filepath.Dir(a.cfg.StateFile)
+	configDir := filepath.Join(baseDir, "profile-servers")
+	if err := os.MkdirAll(configDir, 0700); err != nil { return err }
+	configPath := filepath.Join(configDir, profile.ID+".toml")
+	if err := os.WriteFile(configPath, []byte(config), 0600); err != nil { return err }
+	binary := strings.TrimSpace(os.Getenv("SNCKFRP_FRPS_BIN"))
+	if binary == "" { binary = "/usr/local/bin/frps" }
+	ctx, cancel := context.WithCancel(context.Background())
+	cmd := exec.CommandContext(ctx, binary, "-c", configPath)
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	if err := cmd.Start(); err != nil {
+		cancel()
+		return fmt.Errorf("start frps for profile %s: %w", profile.ID, err)
+	}
+	managed := &managedFRPServer{cmd: cmd, configPath: configPath, cancel: cancel}
+	a.serverMu.Lock()
+	if a.servers == nil { a.servers = map[string]*managedFRPServer{} }
+	if old := a.servers[profile.ID]; old != nil {
+		a.serverMu.Unlock()
+		cancel()
+		_ = cmd.Process.Kill()
+		return fmt.Errorf("profile server %s is already managed", profile.ID)
+	}
+	a.servers[profile.ID] = managed
+	a.serverMu.Unlock()
+	go func() {
+		waitErr := cmd.Wait()
+		a.serverMu.Lock()
+		if a.servers[profile.ID] == managed { delete(a.servers, profile.ID) }
+		a.serverMu.Unlock()
+		if waitErr != nil { log.Printf("frps for profile %s exited: %v", profile.ID, waitErr) }
+	}()
+	return nil
+}
+
+func (a *App) stopProfileServer(profileID string) {
+	a.serverMu.Lock()
+	managed := a.servers[profileID]
+	delete(a.servers, profileID)
+	a.serverMu.Unlock()
+	if managed != nil { managed.cancel() }
+}
+
+func (a *App) restartProfileServer(profile Profile) error {
+	a.stopProfileServer(profile.ID)
+	return a.startProfileServer(profile)
+}
+
+func (a *App) profileOnline(profile Profile) bool {
+	a.serverMu.Lock()
+	_, running := a.servers[profile.ID]
+	a.serverMu.Unlock()
+	if !running || profile.DashboardPort < 1 { return false }
+	request, err := http.NewRequest(http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/api/clients", profile.DashboardPort), nil)
+	if err != nil { return false }
+	request.SetBasicAuth(profile.DashboardUser, profile.DashboardPassword)
+	client := &http.Client{Timeout: 2 * time.Second}
+	response, err := client.Do(request)
+	if err != nil { return false }
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK { return false }
+	var clients []struct { Online bool `json:"online"` }
+	if err := json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&clients); err != nil { return false }
+	for _, client := range clients { if client.Online { return true } }
+	return false
+}
+
 func randomHex(n int) (string, error) {
 	b := make([]byte, n)
 	if _, err := rand.Read(b); err != nil {
