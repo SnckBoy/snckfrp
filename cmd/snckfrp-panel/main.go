@@ -115,6 +115,13 @@ func main() {
 			log.Fatal(err)
 		}
 		app.state.Admin = Admin{Username: user, PasswordHash: hash}
+		profile, err := defaultProfileFromEnv()
+		if err != nil {
+			log.Fatal(err)
+		}
+		if profile != nil {
+			app.state.Profiles = append(app.state.Profiles, *profile)
+		}
 		if err := app.saveState(); err != nil {
 			log.Fatal(err)
 		}
@@ -708,6 +715,59 @@ func normalizeTunnel(t Tunnel, existing []Tunnel) (Tunnel, error) {
 	}
 	return t, nil
 }
+func defaultProfileFromEnv() (*Profile, error) {
+	name := strings.TrimSpace(os.Getenv("SNCKFRP_DEFAULT_CLIENT_NAME"))
+	if name == "" {
+		return nil, nil
+	}
+	getPort := func(key string, fallback int) (int, error) {
+		value := strings.TrimSpace(os.Getenv(key))
+		if value == "" {
+			return fallback, nil
+		}
+		port, err := strconv.Atoi(value)
+		if err != nil || port < 1 || port > 65535 {
+			return 0, fmt.Errorf("%s must be a port between 1 and 65535", key)
+		}
+		return port, nil
+	}
+	localPort, err := getPort("SNCKFRP_DEFAULT_LOCAL_PORT", 2080)
+	if err != nil {
+		return nil, err
+	}
+	remotePort, err := getPort("SNCKFRP_DEFAULT_REMOTE_PORT", 2080)
+	if err != nil {
+		return nil, err
+	}
+	tunnelName := strings.TrimSpace(os.Getenv("SNCKFRP_DEFAULT_TUNNEL_NAME"))
+	if tunnelName == "" {
+		tunnelName = "windows-2080"
+	}
+	tunnelType := strings.TrimSpace(os.Getenv("SNCKFRP_DEFAULT_TUNNEL_TYPE"))
+	if tunnelType == "" {
+		tunnelType = "tcp"
+	}
+	tunnel, err := normalizeTunnel(Tunnel{
+		Name: tunnelName, Type: tunnelType, LocalIP: "127.0.0.1",
+		LocalPort: localPort, RemotePort: remotePort, Enabled: true,
+	}, nil)
+	if err != nil {
+		return nil, fmt.Errorf("default client tunnel: %w", err)
+	}
+	id, err := randomHex(8)
+	if err != nil {
+		return nil, err
+	}
+	key, err := randomHex(24)
+	if err != nil {
+		return nil, err
+	}
+	return &Profile{
+		ID: id, Name: name, Key: key, CreatedAt: time.Now().UTC(),
+		Tunnels: []Tunnel{tunnel},
+	}, nil
+}
+
 func (a *App) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 	if r.Method != "GET" {
 		methodNotAllowed(w)
