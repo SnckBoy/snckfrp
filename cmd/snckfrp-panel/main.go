@@ -265,24 +265,40 @@ func (a *App) assignProfileRuntime(p *Profile, existing []Profile) error {
 		if err != nil { return err }
 		p.AuthToken = value
 	}
-	used := func(field func(Profile) int) map[int]bool {
-		out := map[int]bool{}
-		for _, item := range existing {
-			if value := field(item); value > 0 { out[value] = true }
-		}
-		return out
+	used := map[int]bool{}
+	add := func(port int) {
+		if port > 0 { used[port] = true }
 	}
-	allocate := func(current *int, start int, usedPorts map[int]bool, label string) error {
+	for _, item := range existing {
+		add(item.ServerPort)
+		add(item.DashboardPort)
+		add(item.HTTPPort)
+		add(item.HTTPSPort)
+	}
+	add(p.ServerPort)
+	add(p.DashboardPort)
+	add(p.HTTPPort)
+	add(p.HTTPSPort)
+	if _, portText, err := net.SplitHostPort(a.cfg.Listen); err == nil {
+		if panelPort, parseErr := strconv.Atoi(portText); parseErr == nil && panelPort > 0 {
+			for _, existingPort := range []int{p.ServerPort, p.DashboardPort, p.HTTPPort, p.HTTPSPort} {
+				if existingPort == panelPort { return errors.New("profile listener port conflicts with the panel port") }
+			}
+			used[panelPort] = true
+		}
+	}
+	allocate := func(current *int, start int, label string) error {
 		if *current > 0 { return nil }
-		value, err := nextAvailablePort(start, usedPorts)
+		value, err := nextAvailablePort(start, used)
 		if err != nil { return fmt.Errorf("allocate %s: %w", label, err) }
 		*current = value
+		used[value] = true
 		return nil
 	}
-	if err := allocate(&p.ServerPort, a.cfg.ServerPort, used(func(v Profile) int { return v.ServerPort }), "FRP control port"); err != nil { return err }
-	if err := allocate(&p.DashboardPort, 7500, used(func(v Profile) int { return v.DashboardPort }), "FRP dashboard port"); err != nil { return err }
-	if err := allocate(&p.HTTPPort, 8081, used(func(v Profile) int { return v.HTTPPort }), "HTTP vhost port"); err != nil { return err }
-	if err := allocate(&p.HTTPSPort, 8443, used(func(v Profile) int { return v.HTTPSPort }), "HTTPS vhost port"); err != nil { return err }
+	if err := allocate(&p.ServerPort, a.cfg.ServerPort, "FRP control port"); err != nil { return err }
+	if err := allocate(&p.DashboardPort, 7500, "FRP dashboard port"); err != nil { return err }
+	if err := allocate(&p.HTTPPort, 8081, "HTTP vhost port"); err != nil { return err }
+	if err := allocate(&p.HTTPSPort, 8443, "HTTPS vhost port"); err != nil { return err }
 	if p.DashboardUser == "" { p.DashboardUser = "snck-" + p.ID }
 	if p.DashboardPassword == "" {
 		value, err := randomHex(24)
@@ -1028,7 +1044,7 @@ func renderClientConfig(c Config, p Profile) (string, error) {
 		if !t.Enabled {
 			continue
 		}
-		fmt.Fprintf(&b, "[[proxies]]\nname = %q\ntype = %q\nlocalIP = %q\nlocalPort = %d\n", p.ID+"-"+t.Name, t.Type, t.LocalIP, t.LocalPort)
+		fmt.Fprintf(&b, "[[proxies]]\nname = %q\ntype = %q\nlocalIP = %q\nlocalPort = %d\n", t.Name, t.Type, t.LocalIP, t.LocalPort)
 		if t.Type == "tcp" || t.Type == "udp" {
 			fmt.Fprintf(&b, "remotePort = %d\n", t.RemotePort)
 		} else {
