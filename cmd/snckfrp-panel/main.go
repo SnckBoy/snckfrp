@@ -141,6 +141,9 @@ func main() {
 			if err := app.assignProfileRuntime(profile, app.state.Profiles); err != nil {
 				log.Fatal(err)
 			}
+			if err := app.validateProfileTunnelPorts(*profile); err != nil {
+				log.Fatal(err)
+			}
 			app.state.Profiles = append(app.state.Profiles, *profile)
 		}
 		if err := app.saveState(); err != nil {
@@ -230,6 +233,11 @@ func (a *App) loadState() error {
 			before.DashboardUser != a.state.Profiles[i].DashboardUser || before.DashboardPassword != a.state.Profiles[i].DashboardPassword ||
 			before.Tunnels == nil {
 			changed = true
+		}
+	}
+	if len(a.state.Profiles) > 0 {
+		if err := a.validateProfileTunnelPorts(a.state.Profiles[0]); err != nil {
+			return fmt.Errorf("validate existing profile tunnels: %w", err)
 		}
 	}
 	if changed {
@@ -761,6 +769,42 @@ func (a *App) allTunnels(exceptProfileID, exceptTunnelID string) []Tunnel {
 	return out
 }
 
+func (a *App) validateProfileTunnelPorts(candidate Profile) error {
+	profiles := append([]Profile(nil), a.state.Profiles...)
+	found := false
+	for i := range profiles {
+		if profiles[i].ID == candidate.ID {
+			profiles[i] = candidate
+			found = true
+			break
+		}
+	}
+	if !found { profiles = append(profiles, candidate) }
+	reserved := map[int]string{}
+	add := func(port int, label string) {
+		if port > 0 { reserved[port] = label }
+	}
+	if _, portText, err := net.SplitHostPort(a.cfg.Listen); err == nil {
+		if port, parseErr := strconv.Atoi(portText); parseErr == nil { add(port, "panel") }
+	}
+	for _, profile := range profiles {
+		add(profile.ServerPort, "profile control")
+		add(profile.DashboardPort, "profile dashboard")
+		add(profile.HTTPPort, "profile HTTP vhost")
+		add(profile.HTTPSPort, "profile HTTPS vhost")
+	}
+	for _, profile := range profiles {
+		for _, tunnel := range profile.Tunnels {
+			if tunnel.Enabled && (tunnel.Type == "tcp" || tunnel.Type == "udp") {
+				if label, exists := reserved[tunnel.RemotePort]; exists {
+					return fmt.Errorf("remote port %d conflicts with a reserved %s listener", tunnel.RemotePort, label)
+				}
+			}
+		}
+	}
+	return nil
+}
+
 func (a *App) handleProfileResource(w http.ResponseWriter, r *http.Request) {
 	parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
 	if len(parts) < 3 || parts[0] != "api" || parts[1] != "profiles" {
@@ -845,7 +889,13 @@ func (a *App) handleProfileResource(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		t.ID, _ = randomHex(8)
-		p.Tunnels = append(p.Tunnels, t)
+		candidate := *p
+		candidate.Tunnels = append(append([]Tunnel(nil), p.Tunnels...), t)
+		if err := a.validateProfileTunnelPorts(candidate); err != nil {
+			http.Error(w, err.Error(), 422)
+			return
+		}
+		p.Tunnels = candidate.Tunnels
 		if err := a.saveState(); err != nil {
 			http.Error(w, "save failed", 500)
 			return
@@ -881,7 +931,14 @@ func (a *App) handleProfileResource(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, err.Error(), 422)
 				return
 			}
-			p.Tunnels[ti] = t
+			candidate := *p
+			candidate.Tunnels = append([]Tunnel(nil), p.Tunnels...)
+			candidate.Tunnels[ti] = t
+			if err := a.validateProfileTunnelPorts(candidate); err != nil {
+				http.Error(w, err.Error(), 422)
+				return
+			}
+			p.Tunnels = candidate.Tunnels
 			if err := a.saveState(); err != nil {
 				http.Error(w, "save failed", 500)
 				return
