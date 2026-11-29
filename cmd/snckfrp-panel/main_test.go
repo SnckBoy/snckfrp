@@ -58,7 +58,7 @@ func TestRenderClientConfigUsesSharedServerTokenAndProfileScopedNames(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`serverAddr = "frp.example.test"`, `token = "shared-secret"`, `name = "abc123-ssh"`, `remotePort = 2222`} {
+	for _, want := range []string{`serverAddr = "frp.example.test"`, `serverPort = 7000`, `method = "token"`, `token = "shared-secret"`, `name = "abc123-ssh"`, `remotePort = 2222`} {
 		if !strings.Contains(got, want) {
 			t.Errorf("config missing %q", want)
 		}
