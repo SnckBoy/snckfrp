@@ -8,13 +8,12 @@ SnckFRP packages the FRP client/server binaries with a small, self-hosted manage
 curl -fsSL https://raw.githubusercontent.com/SnckBoy/snckfrp/main/install.sh | sudo bash
 ```
 
-The installer shows a maintenance menu (install/update, status, logs, restart, uninstall while preserving data, full removal, or rotate the shared FRP authentication token). It builds `frpc`, `frps`, and `snckfrp-panel`, asks for the public VPS address and initial administrator credentials, creates a shared FRP authentication token, installs two systemd services, and starts them. New installations use FRP control TCP port **8670** by default; set `SNCKFRP_FRP_PORT` to override it. Updates preserve the existing server configuration. Set `SNCKFRP_ADMIN_USER`, `SNCKFRP_ADMIN_PASSWORD`, and `SNCKFRP_SERVER_ADDR` before running for non-interactive setup. Administrator passwords must be at least 12 characters.
+The installer shows a maintenance menu (install/update, status, logs, restart, uninstall while preserving data, full removal, or rotate all profile authentication tokens). It builds `frpc`, `frps`, and `snckfrp-panel`, asks for the public VPS address and initial administrator credentials, and starts the panel supervisor. The first profile uses FRP control TCP port **8670** by default; each additional profile receives its own control port. Set `SNCKFRP_FRP_PORT` to change the base port. Updates preserve existing profiles and migrate them to independent credentials. Set `SNCKFRP_ADMIN_USER`, `SNCKFRP_ADMIN_PASSWORD`, and `SNCKFRP_SERVER_ADDR` before running for non-interactive setup. Administrator passwords must be at least 12 characters.
 
 Open `http://YOUR_VPS_IP:8080` and sign in with the administrator account created during installation. The panel supports multiple named client profiles and TCP, UDP, HTTP, and HTTPS tunnel definitions; independent per-profile FRP tokens and server processes; automatic TOML preview, copy and download; private bootstrap links; online/offline client status; profile/tunnel editing and deletion; and a configurable public server address. During first-time setup, you can optionally create a Windows TCP profile that maps `127.0.0.1:2080` to public TCP port `2080`.
 
 ## Services and files
 
-- `snckfrp-panel.service` — authenticated management UI on `0.0.0.0:8080`.
 - `snckfrp-panel.service` — authenticated management UI and supervisor for profile-specific FRP server processes.
 - `/var/lib/snckfrp/panel.json` — panel listener, public server address, base control port and state path.
 - `/var/lib/snckfrp/state.json` — administrator password hash, per-profile tokens, assigned ports and client profiles.
@@ -24,9 +23,9 @@ Open `http://YOUR_VPS_IP:8080` and sign in with the administrator account create
 Useful commands:
 
 ```bash
-systemctl status snckfrp-panel snckfrp-frps
+systemctl status snckfrp-panel
 journalctl -u snckfrp-panel -f
-journalctl -u snckfrp-frps -f
+journalctl -u snckfrp-panel -f
 ```
 
 Open the panel port and the per-profile FRP control port(s) shown in the panel in both the VPS firewall and cloud security group. Each profile receives its own control port and HTTP/HTTPS vhost ports. Also allow the public remote ports assigned to TCP/UDP tunnels. HTTP/HTTPS tunnels require the assigned vhost listener ports and matching DNS records. The panel does not modify cloud firewall rules.
