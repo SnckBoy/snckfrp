@@ -122,3 +122,47 @@ func TestAPIRequiresCSRFForProfileCreation(t *testing.T) {
 		t.Fatalf("with CSRF status=%d body=%s", withCSRFRec.Code, withCSRFRec.Body.String())
 	}
 }
+
+func TestDefaultProfileFromEnvCreatesWindowsTCP2080Config(t *testing.T) {
+	t.Setenv("SNCKFRP_DEFAULT_CLIENT_NAME", "Windows PC")
+	t.Setenv("SNCKFRP_DEFAULT_TUNNEL_NAME", "windows-2080")
+	t.Setenv("SNCKFRP_DEFAULT_TUNNEL_TYPE", "tcp")
+	t.Setenv("SNCKFRP_DEFAULT_LOCAL_PORT", "2080")
+	t.Setenv("SNCKFRP_DEFAULT_REMOTE_PORT", "2080")
+
+	profile, err := defaultProfileFromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if profile == nil || profile.Name != "Windows PC" || len(profile.Tunnels) != 1 {
+		t.Fatalf("unexpected default profile: %#v", profile)
+	}
+	tunnel := profile.Tunnels[0]
+	if tunnel.Type != "tcp" || tunnel.LocalIP != "127.0.0.1" || tunnel.LocalPort != 2080 || tunnel.RemotePort != 2080 || !tunnel.Enabled {
+		t.Fatalf("unexpected default tunnel: %#v", tunnel)
+	}
+	config, err := renderClientConfig(Config{ServerAddr: "108.165.233.169", ServerPort: 8670, AuthToken: "rotated-test-token"}, *profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`serverAddr = "108.165.233.169"`,
+		"serverPort = 8670",
+		`name = "` + profile.ID + `-windows-2080"`,
+		"localPort = 2080",
+		"remotePort = 2080",
+		`token = "rotated-test-token"`,
+	} {
+		if !strings.Contains(config, want) {
+			t.Errorf("generated config missing %q", want)
+		}
+	}
+}
+
+func TestDefaultProfileFromEnvRejectsInvalidPort(t *testing.T) {
+	t.Setenv("SNCKFRP_DEFAULT_CLIENT_NAME", "Windows PC")
+	t.Setenv("SNCKFRP_DEFAULT_LOCAL_PORT", "70000")
+	if _, err := defaultProfileFromEnv(); err == nil {
+		t.Fatal("expected invalid local port to be rejected")
+	}
+}
