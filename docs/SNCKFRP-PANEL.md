@@ -10,15 +10,16 @@ curl -fsSL https://raw.githubusercontent.com/SnckBoy/snckfrp/main/install.sh | s
 
 The installer shows a maintenance menu (install/update, status, logs, restart, uninstall while preserving data, full removal, or rotate the shared FRP authentication token). It builds `frpc`, `frps`, and `snckfrp-panel`, asks for the public VPS address and initial administrator credentials, creates a shared FRP authentication token, installs two systemd services, and starts them. New installations use FRP control TCP port **8670** by default; set `SNCKFRP_FRP_PORT` to override it. Updates preserve the existing server configuration. Set `SNCKFRP_ADMIN_USER`, `SNCKFRP_ADMIN_PASSWORD`, and `SNCKFRP_SERVER_ADDR` before running for non-interactive setup. Administrator passwords must be at least 12 characters.
 
-Open `http://YOUR_VPS_IP:8080` and sign in with the administrator account created during installation. The panel supports multiple named client profiles and TCP, UDP, HTTP, and HTTPS tunnel definitions; profile-specific configuration downloads; private bootstrap links; profile/tunnel editing and deletion; and a configurable public server address. During first-time setup, you can optionally create a Windows TCP profile that maps `127.0.0.1:2080` to public TCP port `2080`.
+Open `http://YOUR_VPS_IP:8080` and sign in with the administrator account created during installation. The panel supports multiple named client profiles and TCP, UDP, HTTP, and HTTPS tunnel definitions; independent per-profile FRP tokens and server processes; automatic TOML preview, copy and download; private bootstrap links; online/offline client status; profile/tunnel editing and deletion; and a configurable public server address. During first-time setup, you can optionally create a Windows TCP profile that maps `127.0.0.1:2080` to public TCP port `2080`.
 
 ## Services and files
 
 - `snckfrp-panel.service` — authenticated management UI on `0.0.0.0:8080`.
-- `snckfrp-frps.service` — FRP server on `0.0.0.0:8670` for new installations (or the port preserved from an earlier installation).
-- `/etc/snckfrp/frps.toml` — FRP server configuration.
-- `/var/lib/snckfrp/panel.json` — panel listener, server address, shared token and state path.
-- `/var/lib/snckfrp/state.json` — administrator password hash and client profiles.
+- `snckfrp-panel.service` — authenticated management UI and supervisor for profile-specific FRP server processes.
+- `/var/lib/snckfrp/panel.json` — panel listener, public server address, base control port and state path.
+- `/var/lib/snckfrp/state.json` — administrator password hash, per-profile tokens, assigned ports and client profiles.
+- `/var/lib/snckfrp/profile-servers/<profile-id>.toml` — private FRPS configuration generated for each profile.
+- Each profile's FRPS dashboard binds to loopback only; the panel uses its authenticated `/api/clients` endpoint to determine whether that profile has an online client.
 
 Useful commands:
 
@@ -28,13 +29,13 @@ journalctl -u snckfrp-panel -f
 journalctl -u snckfrp-frps -f
 ```
 
-Open TCP 8080 and TCP 8670 in both the VPS firewall and cloud security group for a new installation. If you selected another FRP control port, open that port instead. Also allow the public remote ports assigned to TCP/UDP tunnels. HTTP/HTTPS tunnels require the corresponding FRP vhost listeners and DNS records; configure these before using those tunnel types.
+Open the panel port and the per-profile FRP control port(s) shown in the panel in both the VPS firewall and cloud security group. Each profile receives its own control port and HTTP/HTTPS vhost ports. Also allow the public remote ports assigned to TCP/UDP tunnels. HTTP/HTTPS tunnels require the assigned vhost listener ports and matching DNS records. The panel does not modify cloud firewall rules.
 
 ## Authentication model and client setup
 
-Native FRP token authentication is server-wide. SnckFRP therefore uses one shared FRP authentication token for the server and a separate random bootstrap key for each client profile. The bootstrap key protects access to that profile's generated configuration; it is not a per-profile FRP authentication token.
+SnckFRP runs one isolated `frps` process per client profile. Each profile receives an independent random FRP authentication token, a unique control port, private dashboard credentials, and its own generated server configuration. The bootstrap key is a separate random bearer secret that protects access to that profile's generated client configuration.
 
-Install the `frpc` binary on the client device, then use the profile's **Copy Linux setup** action to fetch `frpc.toml` and start the client. After changing a tunnel, download the updated configuration and restart `frpc` on that client. The menu's **Rotate FRP server authentication token** option replaces the shared token in both server and panel configuration, then restarts both services. All clients must download their updated configuration and reconnect. The **Copy Windows setup** action creates a PowerShell command that downloads the official FRP v0.72.0 Windows AMD64 release, fetches that profile's TOML configuration over its private bootstrap URL, and starts `frpc` in the current PowerShell window. This is a client-side setup action; the panel does not silently control remote PCs.
+Install the `frpc` binary on the client device, then use the profile's **Copy Linux setup** action to fetch `frpc.toml` and start the client. After changing a tunnel, download the updated configuration and restart `frpc` on that client. The panel restarts only that profile's FRP server when its tunnel definitions change. The maintenance menu's **Rotate FRP server authentication token** option rotates every profile's independent token and restarts the panel-managed FRP processes. All clients must download their updated configuration and reconnect. The **Copy Windows setup** action creates a PowerShell command that downloads the official FRP v0.72.0 Windows AMD64 release, fetches that profile's TOML configuration over its private bootstrap URL, and starts `frpc` in the current PowerShell window. This is a client-side setup action; the panel does not silently control remote PCs.
 
 ## Security notes
 
