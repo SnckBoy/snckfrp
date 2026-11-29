@@ -630,6 +630,9 @@ func (a *App) handleSession(w http.ResponseWriter, r *http.Request) {
 	c, _ := r.Cookie(sessionCookie)
 	s := a.sessions[c.Value]
 	profiles := append([]Profile(nil), a.state.Profiles...)
+	for i := range profiles {
+		profiles[i].Tunnels = append([]Tunnel(nil), profiles[i].Tunnels...)
+	}
 	username, serverAddr, serverPort, panelURL := a.state.Admin.Username, a.cfg.ServerAddr, a.cfg.ServerPort, a.cfg.PanelURL
 	a.mu.Unlock()
 	var statusWG sync.WaitGroup
