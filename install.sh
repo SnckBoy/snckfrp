@@ -28,7 +28,7 @@ if [ "${SNCKFRP_MENU:-1}" != "0" ] && [ -r /dev/tty ]; then
   printf '%s\n' '  4) Restart services'
   printf '%s\n' '  5) Uninstall (keep configuration and data)'
   printf '%s\n' '  6) Uninstall and delete all SnckFRP data'
-  printf '%s\n' '  7) Rotate FRP server authentication token'
+  printf '%s\n' '  7) Rotate all profile FRP authentication tokens'
   printf '%s\n' '  0) Exit'
   read -r -p 'Select an option [1]: ' MENU_CHOICE </dev/tty
   MENU_CHOICE="${MENU_CHOICE:-1}"
@@ -262,6 +262,7 @@ EOF_PANEL_UNIT
 printf '[6/6] Enabling panel and profile-managed FRP servers...\n'
 systemctl daemon-reload
 systemctl enable --now snckfrp-panel.service
+systemctl restart snckfrp-panel.service
 
 printf '\nSnckFRP installation completed.\n'
 printf 'Panel: http://%s:%s\n' "${SNCKFRP_SERVER_ADDR:-${SERVER_ADDR:-your-vps-ip}}" "$PANEL_PORT"
