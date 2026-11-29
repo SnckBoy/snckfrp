@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strconv"
 	"strings"
 	"testing"
@@ -301,5 +302,38 @@ func TestValidateProfileTunnelPortsAllowsSeparateRemotePort(t *testing.T) {
 	profile.Tunnels = []Tunnel{{Name: "good", Type: "tcp", LocalIP: "127.0.0.1", LocalPort: 22, RemotePort: 2080, Enabled: true}}
 	if err := app.validateProfileTunnelPorts(profile); err != nil {
 		t.Fatalf("unexpected reserved-port error: %v", err)
+	}
+}
+
+
+func TestLoadStateMigratesLegacyProfilesToIndependentRuntime(t *testing.T) {
+	statePath := t.TempDir() + "/state.json"
+	legacy := State{
+		Admin: Admin{Username: "admin"},
+		Profiles: []Profile{
+			{ID: "legacy-one", Name: "PC one", Key: "bootstrap-one", Tunnels: []Tunnel{}},
+			{ID: "legacy-two", Name: "PC two", Key: "bootstrap-two", Tunnels: []Tunnel{}},
+		},
+	}
+	data, err := json.Marshal(legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(statePath, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	app := &App{cfg: Config{Listen: "0.0.0.0:8080", ServerPort: 7000, StateFile: statePath}}
+	if err := app.loadState(); err != nil {
+		t.Fatal(err)
+	}
+	first, second := app.state.Profiles[0], app.state.Profiles[1]
+	if first.AuthToken == "" || second.AuthToken == "" || first.AuthToken == second.AuthToken {
+		t.Fatal("legacy profiles were not migrated to independent tokens")
+	}
+	if first.ServerPort == second.ServerPort || first.DashboardPort == second.DashboardPort {
+		t.Fatal("legacy profiles were not assigned unique server and dashboard ports")
+	}
+	if first.HTTPPort == second.HTTPPort || first.HTTPSPort == second.HTTPSPort {
+		t.Fatal("legacy profiles were not assigned unique vhost ports")
 	}
 }
