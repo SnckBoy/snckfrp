@@ -18,6 +18,23 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      - name: Validate installer shell syntax
+        run: bash -n install.sh
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Validate embedded panel JavaScript
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          html = Path("cmd/snckfrp-panel/index.html").read_text(encoding="utf-8")
+          scripts = re.findall(r"<script>(.*?)</script>", html, flags=re.S)
+          if len(scripts) != 1:
+              raise SystemExit(f"expected one inline script, found {len(scripts)}")
+          Path("/tmp/snckfrp-panel.js").write_text(scripts[0], encoding="utf-8")
+          PY
+          node --check /tmp/snckfrp-panel.js
       - name: Build FRP and SnckFRP panel
         run: |
           make build
