@@ -200,7 +200,7 @@ func TestRenderClientConfigUsesProfileSpecificAuthAndControlPort(t *testing.T) {
 }
 
 func TestProfileServerConfigUsesOnlyItsOwnToken(t *testing.T) {
-	profile := Profile{ID: "friend", ServerPort: 8671, AuthToken: "profile-secret"}
+	profile := Profile{ID: "friend", ServerPort: 8671, AuthToken: "profile-secret", DashboardUser: "snck-friend", DashboardPassword: "dashboard-secret"}
 	got, err := renderProfileServerConfig(profile, 7671)
 	if err != nil {
 		t.Fatal(err)
