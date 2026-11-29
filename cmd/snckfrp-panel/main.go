@@ -317,7 +317,9 @@ func renderProfileServerConfig(p Profile, dashboardPort int) (string, error) {
 	}
 	if len(ports) > 0 {
 		b.WriteString("allowPorts = [\n")
-		for port := range ports { fmt.Fprintf(&b, "  { single = %d },\n", port) }
+		for port := range ports {
+			fmt.Fprintf(&b, "  { single = %d },\n", port)
+		}
 		b.WriteString("]\n")
 	}
 	return b.String(), nil
