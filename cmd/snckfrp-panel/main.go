@@ -646,6 +646,8 @@ func (a *App) handleSession(w http.ResponseWriter, r *http.Request) {
 		methodNotAllowed(w)
 		return
 	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Pragma", "no-cache")
 	a.mu.Lock()
 	c, _ := r.Cookie(sessionCookie)
 	s := a.sessions[c.Value]
@@ -887,6 +889,8 @@ func (a *App) handleProfileResource(w http.ResponseWriter, r *http.Request) {
 			methodNotAllowed(w)
 			return
 		}
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Pragma", "no-cache")
 		config, err := renderClientConfig(a.cfg, *p)
 		if err != nil {
 			http.Error(w, "could not render config", 500)
