@@ -109,7 +109,7 @@ if os.path.exists(state_path):
 PY_ROTATE
       unset NEW_TOKEN
       systemctl restart snckfrp-panel.service
-      printf 'Independent FRP tokens rotated for all profiles. Re-download each client config and restart every frpc client.\\n'
+      printf 'Independent FRP tokens rotated for all profiles. Re-download each client config and restart every frpc client.\n'
       exit 0
       ;;
     *) fail "invalid menu option: $MENU_CHOICE" ;;
