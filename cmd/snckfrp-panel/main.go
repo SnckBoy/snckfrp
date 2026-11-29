@@ -332,13 +332,16 @@ func renderProfileServerConfig(p Profile, dashboardPort int) (string, error) {
 			ports[tunnel.RemotePort] = true
 		}
 	}
-	if len(ports) > 0 {
-		b.WriteString("allowPorts = [\n")
-		for port := range ports {
-			fmt.Fprintf(&b, "  { single = %d },\n", port)
-		}
-		b.WriteString("]\n")
+	if len(ports) == 0 {
+		// Port 1 is privileged and cannot be bound by the unprivileged frps service user.
+		// This keeps TCP/UDP remote-port allocation closed until the profile defines one.
+		ports[1] = true
 	}
+	b.WriteString("allowPorts = [\n")
+	for port := range ports {
+		fmt.Fprintf(&b, "  { single = %d },\n", port)
+	}
+	b.WriteString("]\n")
 	return b.String(), nil
 }
 
@@ -619,9 +622,15 @@ func (a *App) handleSession(w http.ResponseWriter, r *http.Request) {
 	profiles := append([]Profile(nil), a.state.Profiles...)
 	username, serverAddr, serverPort, panelURL := a.state.Admin.Username, a.cfg.ServerAddr, a.cfg.ServerPort, a.cfg.PanelURL
 	a.mu.Unlock()
+	var statusWG sync.WaitGroup
 	for i := range profiles {
-		profiles[i].Online = a.profileOnline(profiles[i])
+		statusWG.Add(1)
+		go func(index int) {
+			defer statusWG.Done()
+			profiles[index].Online = a.profileOnline(profiles[index])
+		}(i)
 	}
+	statusWG.Wait()
 	writeJSON(w, 200, map[string]any{"username": username, "csrf": s.CSRF, "serverAddr": serverAddr, "serverPort": serverPort, "panelUrl": panelURL, "profiles": profiles})
 }
 func (a *App) handleLogout(w http.ResponseWriter, r *http.Request) {
