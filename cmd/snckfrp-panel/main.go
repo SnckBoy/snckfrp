@@ -422,10 +422,12 @@ func (a *App) startProfileServer(profile Profile) error {
 	go func() {
 		defer close(managed.done)
 		waitErr := cmd.Wait()
+		wasCanceled := ctx.Err() != nil
+		cancel()
 		a.serverMu.Lock()
 		if a.servers[profile.ID] == managed { delete(a.servers, profile.ID) }
 		a.serverMu.Unlock()
-		if waitErr != nil && ctx.Err() == nil {
+		if waitErr != nil && !wasCanceled {
 			log.Printf("frps for profile %s exited unexpectedly: %v; scheduling restart", profile.ID, waitErr)
 			time.AfterFunc(3*time.Second, func() {
 				a.mu.Lock()
