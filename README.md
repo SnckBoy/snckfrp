@@ -14,7 +14,7 @@ Install the SnckFRP server and web management panel on Ubuntu or Debian:
 curl -fsSL https://raw.githubusercontent.com/SnckBoy/snckfrp/main/install.sh | sudo bash
 ```
 
-The panel listens on TCP port **8080** and new installations use FRP control TCP port **8670** by default. Existing installations retain their configured control port during updates. See [the panel guide](docs/SNCKFRP-PANEL.md) for the maintenance menu, Windows PowerShell client setup, configuration, services, and security details.
+The panel listens on TCP port **8080**. The first client profile uses FRP control TCP port **8670** by default; every additional profile receives its own control port and independent authentication token. The panel supervises one isolated FRP server per profile and shows each client's online/offline status. Existing installations retain their configured base control port during updates. See [the panel guide](docs/SNCKFRP-PANEL.md) for configuration preview, copy/download, Windows PowerShell setup, services, and security details.
 
 ## Sponsors
 

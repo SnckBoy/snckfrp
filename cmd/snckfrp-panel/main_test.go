@@ -2,8 +2,11 @@ package main
 
 import (
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -53,19 +56,20 @@ func TestNormalizeTunnelRejectsDuplicateDomain(t *testing.T) {
 		t.Fatalf("expected duplicate-domain error, got %v", err)
 	}
 }
-func TestRenderClientConfigUsesSharedServerTokenAndProfileScopedNames(t *testing.T) {
-	got, err := renderClientConfig(Config{ServerAddr: "frp.example.test", ServerPort: 7000, AuthToken: "shared-secret"}, Profile{ID: "abc123", Tunnels: []Tunnel{{Name: "ssh", Type: "tcp", LocalIP: "127.0.0.1", LocalPort: 22, RemotePort: 2222, Enabled: true}}})
+func TestRenderClientConfigUsesProfileTokenAndProfileScopedNames(t *testing.T) {
+	got, err := renderClientConfig(Config{ServerAddr: "frp.example.test", ServerPort: 7000}, Profile{ID: "abc123", ServerPort: 7001, AuthToken: "profile-secret", Tunnels: []Tunnel{{Name: "ssh", Type: "tcp", LocalIP: "127.0.0.1", LocalPort: 22, RemotePort: 2222, Enabled: true}}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`serverAddr = "frp.example.test"`, `serverPort = 7000`, `method = "token"`, `token = "shared-secret"`, `name = "abc123-ssh"`, `remotePort = 2222`} {
+	for _, want := range []string{`serverAddr = "frp.example.test"`, `serverPort = 7001`, `auth.method = "token"`, `auth.token = "profile-secret"`, `name = "ssh"`, `remotePort = 2222`} {
+	if strings.Contains(got, "legacy-shared-secret") { t.Fatal("client config leaked the shared server token") }
 		if !strings.Contains(got, want) {
 			t.Errorf("config missing %q", want)
 		}
 	}
 }
 func TestRenderClientConfigOmitsDisabledTunnels(t *testing.T) {
-	got, err := renderClientConfig(Config{ServerAddr: "frp.example.test", ServerPort: 7000, AuthToken: "secret"}, Profile{ID: "profile", Tunnels: []Tunnel{{Name: "off", Type: "tcp", LocalIP: "127.0.0.1", LocalPort: 80, RemotePort: 20000, Enabled: false}}})
+	got, err := renderClientConfig(Config{ServerAddr: "frp.example.test", ServerPort: 7000}, Profile{ID: "profile", ServerPort: 7000, AuthToken: "profile-secret", Tunnels: []Tunnel{{Name: "off", Type: "tcp", LocalIP: "127.0.0.1", LocalPort: 80, RemotePort: 20000, Enabled: false}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +94,7 @@ func TestAPIRequiresCSRFForProfileCreation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	app := &App{cfg: Config{ServerAddr: "127.0.0.1", ServerPort: 7000, AuthToken: "secret", StateFile: t.TempDir() + "/state.json"}, state: State{Admin: Admin{Username: "admin", PasswordHash: hash}, Profiles: []Profile{}}, sessions: map[string]Session{}, loginAttempts: map[string][]time.Time{}}
+	app := &App{cfg: Config{ServerAddr: "127.0.0.1", ServerPort: 7000, StateFile: t.TempDir() + "/state.json"}, state: State{Admin: Admin{Username: "admin", PasswordHash: hash}, Profiles: []Profile{}}, sessions: map[string]Session{}, loginAttempts: map[string][]time.Time{}}
 	h := app.routes()
 	login := httptest.NewRequest(http.MethodPost, "/api/login", strings.NewReader(`{"username":"admin","password":"a-long-test-password"}`))
 	login.RemoteAddr = "127.0.0.1:12345"
@@ -141,17 +145,19 @@ func TestDefaultProfileFromEnvCreatesWindowsTCP2080Config(t *testing.T) {
 	if tunnel.Type != "tcp" || tunnel.LocalIP != "127.0.0.1" || tunnel.LocalPort != 2080 || tunnel.RemotePort != 2080 || !tunnel.Enabled {
 		t.Fatalf("unexpected default tunnel: %#v", tunnel)
 	}
-	config, err := renderClientConfig(Config{ServerAddr: "108.165.233.169", ServerPort: 8670, AuthToken: "rotated-test-token"}, *profile)
+	profile.ServerPort = 8670
+	profile.AuthToken = "profile-test-token"
+	config, err := renderClientConfig(Config{ServerAddr: "108.165.233.169", ServerPort: 8670}, *profile)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
 		`serverAddr = "108.165.233.169"`,
 		"serverPort = 8670",
-		`name = "` + profile.ID + `-windows-2080"`,
+		`name = "windows-2080"`,
 		"localPort = 2080",
 		"remotePort = 2080",
-		`token = "rotated-test-token"`,
+		`auth.token = "profile-test-token"`,
 	} {
 		if !strings.Contains(config, want) {
 			t.Errorf("generated config missing %q", want)
@@ -164,5 +170,170 @@ func TestDefaultProfileFromEnvRejectsInvalidPort(t *testing.T) {
 	t.Setenv("SNCKFRP_DEFAULT_LOCAL_PORT", "70000")
 	if _, err := defaultProfileFromEnv(); err == nil {
 		t.Fatal("expected invalid local port to be rejected")
+	}
+}
+
+
+func TestRenderClientConfigUsesProfileSpecificAuthAndControlPort(t *testing.T) {
+	profile := Profile{
+		ID: "friend", ServerPort: 8671, AuthToken: "profile-secret",
+		Tunnels: []Tunnel{{Name: "friend-tcp", Type: "tcp", LocalIP: "127.0.0.1", LocalPort: 2080, RemotePort: 2080, Enabled: true}},
+	}
+	got, err := renderClientConfig(Config{ServerAddr: "3.26.202.55", ServerPort: 8670}, profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`serverAddr = "3.26.202.55"`,
+		"serverPort = 8671",
+		`auth.method = "token"`,
+		`auth.token = "profile-secret"`,
+		`name = "friend-tcp"`,
+		"remotePort = 2080",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("profile config missing %q: %s", want, got)
+		}
+	}
+	if strings.Contains(got, "legacy-shared-secret") {
+		t.Fatal("client config leaked the legacy shared server token")
+	}
+}
+
+func TestProfileServerConfigUsesOnlyItsOwnToken(t *testing.T) {
+	profile := Profile{ID: "friend", ServerPort: 8671, DashboardPort: 7671, HTTPPort: 8081, HTTPSPort: 8443, AuthToken: "profile-secret", DashboardUser: "snck-friend", DashboardPassword: "dashboard-secret"}
+	got, err := renderProfileServerConfig(profile, 7671)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"bindPort = 8671",
+		`auth.method = "token"`,
+		`auth.token = "profile-secret"`,
+		"webServer.addr = \"127.0.0.1\"",
+		"webServer.port = 7671",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("profile server config missing %q: %s", want, got)
+		}
+	}
+	if strings.Contains(got, "legacy-shared-secret") {
+		t.Fatal("profile server config used a shared token")
+	}
+}
+
+
+func TestAssignProfileRuntimeCreatesIndependentTokensAndPorts(t *testing.T) {
+	app := &App{cfg: Config{ServerPort: 8670, Listen: "0.0.0.0:8080"}}
+	first := Profile{ID: "first"}
+	if err := app.assignProfileRuntime(&first, nil); err != nil {
+		t.Fatal(err)
+	}
+	second := Profile{ID: "second"}
+	if err := app.assignProfileRuntime(&second, []Profile{first}); err != nil {
+		t.Fatal(err)
+	}
+	if first.AuthToken == "" || second.AuthToken == "" || first.AuthToken == second.AuthToken {
+		t.Fatal("profiles must receive distinct non-empty authentication tokens")
+	}
+	if first.ServerPort != 8670 || second.ServerPort == first.ServerPort {
+		t.Fatalf("profile control ports are not unique: first=%d second=%d", first.ServerPort, second.ServerPort)
+	}
+	ports := []int{first.DashboardPort, first.HTTPPort, first.HTTPSPort, second.DashboardPort, second.HTTPPort, second.HTTPSPort}
+	seen := map[int]bool{first.ServerPort: true, second.ServerPort: true, 8080: true}
+	for _, port := range ports {
+		if port < 1 || seen[port] {
+			t.Fatalf("profile listener port %d is invalid or duplicated", port)
+		}
+		seen[port] = true
+	}
+}
+
+func TestProfileOnlineReadsAuthenticatedClientList(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		user, password, ok := r.BasicAuth()
+		if !ok || user != "dashboard-user" || password != "dashboard-password" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		_, _ = w.Write([]byte(`[{"online":true}]`))
+	}))
+	defer server.Close()
+	_, portText, err := net.SplitHostPort(strings.TrimPrefix(server.URL, "http://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	port, err := strconv.Atoi(portText)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := &App{servers: map[string]*managedFRPServer{"profile": {} }}
+	profile := Profile{ID: "profile", DashboardPort: port, DashboardUser: "dashboard-user", DashboardPassword: "dashboard-password"}
+	if !app.profileOnline(profile) {
+		t.Fatal("online client returned by the FRP API was not detected")
+	}
+}
+
+
+func TestValidateProfileTunnelPortsRejectsReservedListenerPort(t *testing.T) {
+	app := &App{
+		cfg: Config{Listen: "0.0.0.0:8080"},
+		state: State{Profiles: []Profile{{
+			ID: "profile", ServerPort: 8670, DashboardPort: 7500,
+			HTTPPort: 8081, HTTPSPort: 8443,
+		}}},
+	}
+	profile := app.state.Profiles[0]
+	profile.Tunnels = []Tunnel{{Name: "bad", Type: "tcp", LocalIP: "127.0.0.1", LocalPort: 22, RemotePort: 8670, Enabled: true}}
+	if err := app.validateProfileTunnelPorts(profile); err == nil || !strings.Contains(err.Error(), "reserved") {
+		t.Fatalf("expected reserved-listener collision error, got %v", err)
+	}
+}
+
+func TestValidateProfileTunnelPortsAllowsSeparateRemotePort(t *testing.T) {
+	app := &App{
+		cfg: Config{Listen: "0.0.0.0:8080"},
+		state: State{Profiles: []Profile{{
+			ID: "profile", ServerPort: 8670, DashboardPort: 7500,
+			HTTPPort: 8081, HTTPSPort: 8443,
+		}}},
+	}
+	profile := app.state.Profiles[0]
+	profile.Tunnels = []Tunnel{{Name: "good", Type: "tcp", LocalIP: "127.0.0.1", LocalPort: 22, RemotePort: 2080, Enabled: true}}
+	if err := app.validateProfileTunnelPorts(profile); err != nil {
+		t.Fatalf("unexpected reserved-port error: %v", err)
+	}
+}
+
+
+func TestLoadStateMigratesLegacyProfilesToIndependentRuntime(t *testing.T) {
+	statePath := t.TempDir() + "/state.json"
+	legacy := State{
+		Admin: Admin{Username: "admin"},
+		Profiles: []Profile{
+			{ID: "legacy-one", Name: "PC one", Key: "bootstrap-one", Tunnels: []Tunnel{}},
+			{ID: "legacy-two", Name: "PC two", Key: "bootstrap-two", Tunnels: []Tunnel{}},
+		},
+	}
+	data, err := json.Marshal(legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(statePath, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	app := &App{cfg: Config{Listen: "0.0.0.0:8080", ServerPort: 7000, StateFile: statePath}}
+	if err := app.loadState(); err != nil {
+		t.Fatal(err)
+	}
+	first, second := app.state.Profiles[0], app.state.Profiles[1]
+	if first.AuthToken == "" || second.AuthToken == "" || first.AuthToken == second.AuthToken {
+		t.Fatal("legacy profiles were not migrated to independent tokens")
+	}
+	if first.ServerPort == second.ServerPort || first.DashboardPort == second.DashboardPort {
+		t.Fatal("legacy profiles were not assigned unique server and dashboard ports")
+	}
+	if first.HTTPPort == second.HTTPPort || first.HTTPSPort == second.HTTPSPort {
+		t.Fatal("legacy profiles were not assigned unique vhost ports")
 	}
 }
