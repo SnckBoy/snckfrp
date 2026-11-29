@@ -95,6 +95,7 @@ type Session struct {
 type managedFRPServer struct {
 	cmd        *exec.Cmd
 	configPath string
+	cancel     context.CancelFunc
 }
 
 type App struct {
