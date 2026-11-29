@@ -1,6 +1,6 @@
 # SnckFRP management panel
 
-SnckFRP packages the FRP client/server binaries with a small, self-hosted management panel. The panel runs on TCP **8080** by default; the FRP control listener runs on TCP **7000** by default.
+SnckFRP packages the FRP client/server binaries with a small, self-hosted management panel. The panel runs on TCP **8080** by default; the FRP control listener runs on TCP **8670** by default for new installations.
 
 ## One-command installation (Ubuntu / Debian)
 
@@ -15,7 +15,7 @@ Open `http://YOUR_VPS_IP:8080` and sign in with the administrator account create
 ## Services and files
 
 - `snckfrp-panel.service` — authenticated management UI on `0.0.0.0:8080`.
-- `snckfrp-frps.service` — FRP server on `0.0.0.0:7000`.
+- `snckfrp-frps.service` — FRP server on `0.0.0.0:8670` for new installations (or the port preserved from an earlier installation).
 - `/etc/snckfrp/frps.toml` — FRP server configuration.
 - `/var/lib/snckfrp/panel.json` — panel listener, server address, shared token and state path.
 - `/var/lib/snckfrp/state.json` — administrator password hash and client profiles.
@@ -34,7 +34,7 @@ Open TCP 8080 and TCP 8670 in both the VPS firewall and cloud security group for
 
 Native FRP token authentication is server-wide. SnckFRP therefore uses one shared FRP authentication token for the server and a separate random bootstrap key for each client profile. The bootstrap key protects access to that profile's generated configuration; it is not a per-profile FRP authentication token.
 
-Install the `frpc` binary on the client device, then use the profile's **Copy setup command** action to fetch `frpc.toml` and start the client. After changing a tunnel, download the updated configuration and restart `frpc` on that client. The **Copy Windows setup** action creates a PowerShell command that downloads the official FRP v0.72.0 Windows AMD64 release, fetches that profile's TOML configuration over its private bootstrap URL, and starts `frpc` in the current PowerShell window. This is a client-side setup action; the panel does not silently control remote PCs.
+Install the `frpc` binary on the client device, then use the profile's **Copy Linux setup** action to fetch `frpc.toml` and start the client. After changing a tunnel, download the updated configuration and restart `frpc` on that client. The **Copy Windows setup** action creates a PowerShell command that downloads the official FRP v0.72.0 Windows AMD64 release, fetches that profile's TOML configuration over its private bootstrap URL, and starts `frpc` in the current PowerShell window. This is a client-side setup action; the panel does not silently control remote PCs.
 
 ## Security notes
 
