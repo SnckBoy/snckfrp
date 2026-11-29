@@ -15,6 +15,7 @@
 package main
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -30,6 +31,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"os/exec"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -68,11 +70,19 @@ type Tunnel struct {
 	Enabled    bool   `json:"enabled"`
 }
 type Profile struct {
-	ID        string    `json:"id"`
-	Name      string    `json:"name"`
-	Key       string    `json:"key"`
-	CreatedAt time.Time `json:"createdAt"`
-	Tunnels   []Tunnel  `json:"tunnels"`
+	ID               string    `json:"id"`
+	Name             string    `json:"name"`
+	Key              string    `json:"key"`
+	AuthToken        string    `json:"authToken"`
+	ServerPort       int       `json:"serverPort"`
+	DashboardPort    int       `json:"dashboardPort"`
+	HTTPPort         int       `json:"httpPort"`
+	HTTPSPort        int       `json:"httpsPort"`
+	DashboardUser    string    `json:"dashboardUser"`
+	DashboardPassword string   `json:"dashboardPassword"`
+	Online           bool      `json:"online"`
+	CreatedAt        time.Time `json:"createdAt"`
+	Tunnels          []Tunnel  `json:"tunnels"`
 }
 type State struct {
 	Admin    Admin     `json:"admin"`
@@ -82,12 +92,19 @@ type Session struct {
 	CSRF    string
 	Expires time.Time
 }
+type managedFRPServer struct {
+	cmd        *exec.Cmd
+	configPath string
+}
+
 type App struct {
 	cfg           Config
 	mu            sync.Mutex
 	state         State
 	sessions      map[string]Session
 	loginAttempts map[string][]time.Time
+	serverMu      sync.Mutex
+	servers       map[string]*managedFRPServer
 }
 
 func main() {
@@ -120,6 +137,9 @@ func main() {
 			log.Fatal(err)
 		}
 		if profile != nil {
+			if err := app.assignProfileRuntime(profile, app.state.Profiles); err != nil {
+				log.Fatal(err)
+			}
 			app.state.Profiles = append(app.state.Profiles, *profile)
 		}
 		if err := app.saveState(); err != nil {
@@ -134,6 +154,9 @@ func main() {
 	}
 	if app.state.Admin.Username == "" {
 		log.Fatal("no administrator configured; rerun installer to initialize an admin")
+	}
+	if err := app.startAllProfileServers(); err != nil {
+		log.Printf("one or more profile FRP servers could not start: %v", err)
 	}
 	server := &http.Server{Addr: cfg.Listen, Handler: app.routes(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second}
 	log.Printf("SnckFRP panel listening on %s", cfg.Listen)
@@ -190,6 +213,26 @@ func (a *App) loadState() error {
 	}
 	if a.state.Profiles == nil {
 		a.state.Profiles = []Profile{}
+	}
+	changed := false
+	for i := range a.state.Profiles {
+		if err := a.assignProfileRuntime(&a.state.Profiles[i], a.state.Profiles[:i]); err != nil {
+			return fmt.Errorf("initialize profile %s: %w", a.state.Profiles[i].ID, err)
+		}
+		if a.state.Profiles[i].Tunnels == nil {
+			a.state.Profiles[i].Tunnels = []Tunnel{}
+			changed = true
+		}
+	}
+	// Persist generated per-profile credentials and listener ports during migration.
+	for _, p := range a.state.Profiles {
+		if p.AuthToken != "" && p.ServerPort > 0 && p.DashboardPort > 0 && p.HTTPPort > 0 && p.HTTPSPort > 0 && p.DashboardUser != "" && p.DashboardPassword != "" && p.Key != "" {
+			continue
+		}
+		changed = true
+	}
+	if changed {
+		return a.saveState()
 	}
 	return nil
 }
@@ -383,10 +426,15 @@ func (a *App) handleSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	c, _ := r.Cookie(sessionCookie)
 	s := a.sessions[c.Value]
-	writeJSON(w, 200, map[string]any{"username": a.state.Admin.Username, "csrf": s.CSRF, "serverAddr": a.cfg.ServerAddr, "serverPort": a.cfg.ServerPort, "panelUrl": a.cfg.PanelURL, "profiles": a.state.Profiles})
+	profiles := append([]Profile(nil), a.state.Profiles...)
+	username, serverAddr, serverPort, panelURL := a.state.Admin.Username, a.cfg.ServerAddr, a.cfg.ServerPort, a.cfg.PanelURL
+	a.mu.Unlock()
+	for i := range profiles {
+		profiles[i].Online = a.profileOnline(profiles[i])
+	}
+	writeJSON(w, 200, map[string]any{"username": username, "csrf": s.CSRF, "serverAddr": serverAddr, "serverPort": serverPort, "panelUrl": panelURL, "profiles": profiles})
 }
 func (a *App) handleLogout(w http.ResponseWriter, r *http.Request) {
 	if r.Method != "POST" {
@@ -482,13 +530,20 @@ func (a *App) handleProfiles(w http.ResponseWriter, r *http.Request) {
 		}
 		p := Profile{ID: id, Name: name, Key: key, CreatedAt: time.Now().UTC(), Tunnels: []Tunnel{}}
 		a.mu.Lock()
-		a.state.Profiles = append(a.state.Profiles, p)
-		err = a.saveState()
+		err = a.assignProfileRuntime(&p, a.state.Profiles)
+		if err == nil {
+			a.state.Profiles = append(a.state.Profiles, p)
+			err = a.saveState()
+		}
 		a.mu.Unlock()
 		if err != nil {
-			http.Error(w, "could not save profile", 500)
+			http.Error(w, "could not save profile: "+err.Error(), 500)
 			return
 		}
+		if err := a.startProfileServer(p); err != nil {
+			log.Printf("profile %s server start failed: %v", p.ID, err)
+		}
+		p.Online = false
 		writeJSON(w, 201, p)
 	default:
 		methodNotAllowed(w)
@@ -549,6 +604,7 @@ func (a *App) handleProfileResource(w http.ResponseWriter, r *http.Request) {
 			}
 			writeJSON(w, 200, p)
 		case "DELETE":
+			a.stopProfileServer(id)
 			a.state.Profiles = append(a.state.Profiles[:idx], a.state.Profiles[idx+1:]...)
 			if err := a.saveState(); err != nil {
 				http.Error(w, "save failed", 500)
@@ -595,6 +651,9 @@ func (a *App) handleProfileResource(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "save failed", 500)
 			return
 		}
+		if err := a.restartProfileServer(*p); err != nil {
+			log.Printf("profile %s server restart failed: %v", p.ID, err)
+		}
 		writeJSON(w, 201, t)
 		return
 	}
@@ -628,12 +687,18 @@ func (a *App) handleProfileResource(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, "save failed", 500)
 				return
 			}
+			if err := a.restartProfileServer(*p); err != nil {
+				log.Printf("profile %s server restart failed: %v", p.ID, err)
+			}
 			writeJSON(w, 200, t)
 		case "DELETE":
 			p.Tunnels = append(p.Tunnels[:ti], p.Tunnels[ti+1:]...)
 			if err := a.saveState(); err != nil {
 				http.Error(w, "save failed", 500)
 				return
+			}
+			if err := a.restartProfileServer(*p); err != nil {
+				log.Printf("profile %s server restart failed: %v", p.ID, err)
 			}
 			writeJSON(w, 200, map[string]bool{"ok": true})
 		default:
@@ -799,8 +864,11 @@ func renderClientConfig(c Config, p Profile) (string, error) {
 	if strings.TrimSpace(c.ServerAddr) == "" {
 		return "", errors.New("server address is not configured")
 	}
+	if p.ServerPort < 1 || p.ServerPort > 65535 || p.AuthToken == "" {
+		return "", errors.New("profile FRP credentials are not initialized")
+	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "serverAddr = %q\nserverPort = %d\n\n[auth]\nmethod = \"token\"\ntoken = %q\n\n", c.ServerAddr, c.ServerPort, c.AuthToken)
+	fmt.Fprintf(&b, "serverAddr = %q\nserverPort = %d\n\nauth.method = \"token\"\nauth.token = %q\n\n", c.ServerAddr, p.ServerPort, p.AuthToken)
 	for _, t := range p.Tunnels {
 		if !t.Enabled {
 			continue
