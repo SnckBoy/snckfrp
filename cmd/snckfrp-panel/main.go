@@ -373,12 +373,24 @@ func (a *App) startAllProfileServers() error {
 	return nil
 }
 
+func ensurePortAvailable(address string, port int) error {
+	listener, err := net.Listen("tcp", net.JoinHostPort(address, strconv.Itoa(port)))
+	if err != nil {
+		return fmt.Errorf("listener port %d is unavailable: %w", port, err)
+	}
+	return listener.Close()
+}
+
 func (a *App) startProfileServer(profile Profile) error {
 	if !safeName.MatchString(profile.ID) {
 		return errors.New("invalid profile ID for server configuration")
 	}
 	config, err := renderProfileServerConfig(profile, profile.DashboardPort)
 	if err != nil { return err }
+	for _, port := range []int{profile.ServerPort, profile.HTTPPort, profile.HTTPSPort} {
+		if err := ensurePortAvailable("0.0.0.0", port); err != nil { return err }
+	}
+	if err := ensurePortAvailable("127.0.0.1", profile.DashboardPort); err != nil { return err }
 	baseDir := filepath.Dir(a.cfg.StateFile)
 	configDir := filepath.Join(baseDir, "profile-servers")
 	if err := os.MkdirAll(configDir, 0700); err != nil { return err }
