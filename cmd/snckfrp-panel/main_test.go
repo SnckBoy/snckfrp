@@ -2,8 +2,10 @@ package main
 
 import (
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -151,7 +153,7 @@ func TestDefaultProfileFromEnvCreatesWindowsTCP2080Config(t *testing.T) {
 	for _, want := range []string{
 		`serverAddr = "108.165.233.169"`,
 		"serverPort = 8670",
-		`name = "` + profile.ID + `-windows-2080"`,
+		`name = "windows-2080"`,
 		"localPort = 2080",
 		"remotePort = 2080",
 		`auth.token = "profile-test-token"`,
@@ -216,5 +218,57 @@ func TestProfileServerConfigUsesOnlyItsOwnToken(t *testing.T) {
 	}
 	if strings.Contains(got, "legacy-shared-secret") {
 		t.Fatal("profile server config used a shared token")
+	}
+}
+
+
+func TestAssignProfileRuntimeCreatesIndependentTokensAndPorts(t *testing.T) {
+	app := &App{cfg: Config{ServerPort: 8670, Listen: "0.0.0.0:8080"}}
+	first := Profile{ID: "first"}
+	if err := app.assignProfileRuntime(&first, nil); err != nil {
+		t.Fatal(err)
+	}
+	second := Profile{ID: "second"}
+	if err := app.assignProfileRuntime(&second, []Profile{first}); err != nil {
+		t.Fatal(err)
+	}
+	if first.AuthToken == "" || second.AuthToken == "" || first.AuthToken == second.AuthToken {
+		t.Fatal("profiles must receive distinct non-empty authentication tokens")
+	}
+	if first.ServerPort != 8670 || second.ServerPort == first.ServerPort {
+		t.Fatalf("profile control ports are not unique: first=%d second=%d", first.ServerPort, second.ServerPort)
+	}
+	ports := []int{first.DashboardPort, first.HTTPPort, first.HTTPSPort, second.DashboardPort, second.HTTPPort, second.HTTPSPort}
+	seen := map[int]bool{first.ServerPort: true, second.ServerPort: true, 8080: true}
+	for _, port := range ports {
+		if port < 1 || seen[port] {
+			t.Fatalf("profile listener port %d is invalid or duplicated", port)
+		}
+		seen[port] = true
+	}
+}
+
+func TestProfileOnlineReadsAuthenticatedClientList(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		user, password, ok := r.BasicAuth()
+		if !ok || user != "dashboard-user" || password != "dashboard-password" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		_, _ = w.Write([]byte(`[{"online":true}]`))
+	}))
+	defer server.Close()
+	_, portText, err := net.SplitHostPort(strings.TrimPrefix(server.URL, "http://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	port, err := strconv.Atoi(portText)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := &App{servers: map[string]*managedFRPServer{"profile": {} }}
+	profile := Profile{ID: "profile", DashboardPort: port, DashboardUser: "dashboard-user", DashboardPassword: "dashboard-password"}
+	if !app.profileOnline(profile) {
+		t.Fatal("online client returned by the FRP API was not detected")
 	}
 }
