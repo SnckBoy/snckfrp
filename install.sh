@@ -35,16 +35,16 @@ if [ "${SNCKFRP_MENU:-1}" != "0" ] && [ -r /dev/tty ]; then
   case "$MENU_CHOICE" in
     1) ;;
     2)
-      systemctl status snckfrp-panel.service snckfrp-frps.service --no-pager || true
+      systemctl status snckfrp-panel.service --no-pager || true
       exit 0
       ;;
     3)
-      journalctl -u snckfrp-panel.service -u snckfrp-frps.service -n 100 -f
+      journalctl -u snckfrp-panel.service -n 100 -f
       exit 0
       ;;
     4)
-      systemctl restart snckfrp-frps.service snckfrp-panel.service
-      systemctl status snckfrp-panel.service snckfrp-frps.service --no-pager || true
+      systemctl restart snckfrp-panel.service
+      systemctl status snckfrp-panel.service --no-pager || true
       exit 0
       ;;
     5|6)
@@ -68,9 +68,9 @@ if [ "${SNCKFRP_MENU:-1}" != "0" ] && [ -r /dev/tty ]; then
       command -v python3 >/dev/null || { apt-get update; DEBIAN_FRONTEND=noninteractive apt-get install -y python3; }
       NEW_TOKEN="$(od -An -N32 -tx1 /dev/urandom | tr -d '[:space:]')"
       export NEW_TOKEN
-      python3 - "$DATA_DIR/panel.json" "$CONFIG_DIR/frps.toml" <<'PY_ROTATE'
-import json, os, stat, sys, tempfile
-panel_path, frps_path = sys.argv[1:]
+      python3 - "$DATA_DIR/panel.json" "$CONFIG_DIR/frps.toml" "$DATA_DIR/state.json" <<'PY_ROTATE'
+import json, os, secrets, stat, sys, tempfile
+panel_path, frps_path, state_path = sys.argv[1:]
 token = os.environ["NEW_TOKEN"]
 def atomic_write(path, content):
     old = os.stat(path)
@@ -100,10 +100,16 @@ for index, line in enumerate(frps_lines):
 if not found:
     raise SystemExit("could not locate the FRP token setting")
 atomic_write(frps_path, chr(10).join(frps_lines) + chr(10))
+if os.path.exists(state_path):
+    with open(state_path, encoding="utf-8") as stream:
+        state = json.load(stream)
+    for profile in state.get("profiles", []):
+        profile["authToken"] = secrets.token_hex(32)
+    atomic_write(state_path, json.dumps(state, indent=2) + chr(10))
 PY_ROTATE
       unset NEW_TOKEN
-      systemctl restart snckfrp-frps.service snckfrp-panel.service
-      printf 'FRP authentication token rotated. Re-download every client config and restart each frpc client.\n'
+      systemctl restart snckfrp-panel.service
+      printf 'Independent FRP tokens rotated for all profiles. Re-download each client config and restart every frpc client.\\n'
       exit 0
       ;;
     *) fail "invalid menu option: $MENU_CHOICE" ;;
@@ -225,33 +231,14 @@ chown root:"$SERVICE_USER" "$CONFIG_DIR/frps.toml"
 chmod 0640 "$CONFIG_DIR/frps.toml"
 chown -R "$SERVICE_USER":"$SERVICE_USER" "$DATA_DIR"
 
-cat > /etc/systemd/system/snckfrp-frps.service <<EOF_FRPS_UNIT
-[Unit]
-Description=SnckFRP server
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-Type=simple
-User=${SERVICE_USER}
-Group=${SERVICE_USER}
-ExecStart=${PREFIX}/frps -c ${CONFIG_DIR}/frps.toml
-Restart=on-failure
-RestartSec=3
-NoNewPrivileges=true
-PrivateTmp=true
-ProtectSystem=strict
-ProtectHome=true
-ReadOnlyPaths=${CONFIG_DIR}/frps.toml
-
-[Install]
-WantedBy=multi-user.target
-EOF_FRPS_UNIT
+# The panel now supervises one isolated frps process per client profile.
+systemctl disable --now snckfrp-frps.service 2>/dev/null || true
+rm -f /etc/systemd/system/snckfrp-frps.service
 
 cat > /etc/systemd/system/snckfrp-panel.service <<EOF_PANEL_UNIT
 [Unit]
 Description=SnckFRP web management panel
-After=network-online.target snckfrp-frps.service
+After=network-online.target
 Wants=network-online.target
 
 [Service]
@@ -272,13 +259,13 @@ ReadWritePaths=${DATA_DIR}
 WantedBy=multi-user.target
 EOF_PANEL_UNIT
 
-printf '[6/6] Enabling services...\n'
+printf '[6/6] Enabling panel and profile-managed FRP servers...\n'
 systemctl daemon-reload
-systemctl enable --now snckfrp-frps.service snckfrp-panel.service
+systemctl enable --now snckfrp-panel.service
 
 printf '\nSnckFRP installation completed.\n'
 printf 'Panel: http://%s:%s\n' "${SNCKFRP_SERVER_ADDR:-${SERVER_ADDR:-your-vps-ip}}" "$PANEL_PORT"
-printf 'FRP server port: %s/tcp\n' "$FRP_PORT"
-printf 'Services: systemctl status snckfrp-panel snckfrp-frps\n'
-printf '\nAllow TCP %s (panel), TCP %s (FRP), TCP 8081 (HTTP vhost), and TCP 8443 (HTTPS vhost) in your VPS firewall and cloud firewall.\n' "$PANEL_PORT" "$FRP_PORT"
-printf 'Also allow each public tunnel port you assign in the panel. Use HTTPS via a trusted reverse proxy before exposing the panel to untrusted networks.\n'
+printf 'First profile FRP control port: %s/tcp (each additional profile receives its own port)\n' "$FRP_PORT"
+printf 'Services: systemctl status snckfrp-panel\n'
+printf '\nAllow TCP %s (panel), each profile control port, and each profile HTTP/HTTPS vhost port in your VPS firewall and cloud firewall.\n' "$PANEL_PORT"
+printf 'Also allow each public tunnel port assigned in the panel. Use HTTPS via a trusted reverse proxy before exposing the panel to untrusted networks.\n'
