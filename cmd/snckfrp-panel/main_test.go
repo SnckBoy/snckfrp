@@ -272,3 +272,34 @@ func TestProfileOnlineReadsAuthenticatedClientList(t *testing.T) {
 		t.Fatal("online client returned by the FRP API was not detected")
 	}
 }
+
+
+func TestValidateProfileTunnelPortsRejectsReservedListenerPort(t *testing.T) {
+	app := &App{
+		cfg: Config{Listen: "0.0.0.0:8080"},
+		state: State{Profiles: []Profile{{
+			ID: "profile", ServerPort: 8670, DashboardPort: 7500,
+			HTTPPort: 8081, HTTPSPort: 8443,
+		}}},
+	}
+	profile := app.state.Profiles[0]
+	profile.Tunnels = []Tunnel{{Name: "bad", Type: "tcp", LocalIP: "127.0.0.1", LocalPort: 22, RemotePort: 8670, Enabled: true}}
+	if err := app.validateProfileTunnelPorts(profile); err == nil || !strings.Contains(err.Error(), "reserved") {
+		t.Fatalf("expected reserved-listener collision error, got %v", err)
+	}
+}
+
+func TestValidateProfileTunnelPortsAllowsSeparateRemotePort(t *testing.T) {
+	app := &App{
+		cfg: Config{Listen: "0.0.0.0:8080"},
+		state: State{Profiles: []Profile{{
+			ID: "profile", ServerPort: 8670, DashboardPort: 7500,
+			HTTPPort: 8081, HTTPSPort: 8443,
+		}}},
+	}
+	profile := app.state.Profiles[0]
+	profile.Tunnels = []Tunnel{{Name: "good", Type: "tcp", LocalIP: "127.0.0.1", LocalPort: 22, RemotePort: 2080, Enabled: true}}
+	if err := app.validateProfileTunnelPorts(profile); err != nil {
+		t.Fatalf("unexpected reserved-port error: %v", err)
+	}
+}
