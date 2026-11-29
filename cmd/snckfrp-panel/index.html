@@ -37,7 +37,7 @@ async function copyWindowsSetupCommand(id){
  const archive="frp_0.72.0_windows_amd64.zip",folder="frp_0.72.0_windows_amd64";
  const lines=[
   "$ErrorActionPreference = 'Stop'",
-  "$root = Join-Path $env:ProgramData 'SnckFRP'",
+  "$root = Join-Path $env:LOCALAPPDATA 'SnckFRP'",
   "New-Item -ItemType Directory -Force -Path $root | Out-Null",
   "$zip = Join-Path $env:TEMP " + quote(archive),
   "Invoke-WebRequest -UseBasicParsing -Uri " + quote("https://github.com/fatedier/frp/releases/download/v0.72.0/"+archive) + " -OutFile $zip",
