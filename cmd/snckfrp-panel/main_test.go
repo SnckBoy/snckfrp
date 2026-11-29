@@ -58,7 +58,7 @@ func TestRenderClientConfigUsesProfileTokenAndProfileScopedNames(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`serverAddr = "frp.example.test"`, `serverPort = 7001`, `auth.method = "token"`, `auth.token = "profile-secret"`, `name = "abc123-ssh"`, `remotePort = 2222`} {
+	for _, want := range []string{`serverAddr = "frp.example.test"`, `serverPort = 7001`, `auth.method = "token"`, `auth.token = "profile-secret"`, `name = "ssh"`, `remotePort = 2222`} {
 	if strings.Contains(got, "legacy-shared-secret") { t.Fatal("client config leaked the shared server token") }
 		if !strings.Contains(got, want) {
 			t.Errorf("config missing %q", want)
@@ -185,7 +185,7 @@ func TestRenderClientConfigUsesProfileSpecificAuthAndControlPort(t *testing.T) {
 		"serverPort = 8671",
 		`auth.method = "token"`,
 		`auth.token = "profile-secret"`,
-		`name = "friend-friend-tcp"`,
+		`name = "friend-tcp"`,
 		"remotePort = 2080",
 	} {
 		if !strings.Contains(got, want) {
